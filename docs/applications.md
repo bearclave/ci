@@ -74,6 +74,11 @@ the body is the `index.html` of the build. Staging uses `staging-url`
 (empty: the URL the CLI prints), production `url`, a preview the URL the CLI
 prints.
 
+**The link of a deployment:** each deploy job sets that URL as the URL of its
+GitHub environment, so a pull request shows its preview as "View deployment"
+and the environments page links staging and production. No comment is written
+and no job needs `pull-requests: write`.
+
 Inputs of the environment model, besides those of the production SWA:
 
 | Input | Caller passes | Default |
