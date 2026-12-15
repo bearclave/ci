@@ -48,8 +48,9 @@ section that does not apply is left out, not left empty.
    > [`bearclave/governance`](https://github.com/bearclave/governance/tree/main/standards).
 
 No other `##` sections: a repository-specific topic is a file in `docs/`,
-linked from Layout. A fork of a public project (`terraform-provider-scc`)
-keeps the upstream README and adds only the Repository settings section.
+linked from Layout. A fork of a public project (`terraform-provider-scc`) is
+maintained here like any repository: its README follows this structure and
+the upstream licence stays in `LICENSE`.
 
 ## Writing
 

@@ -15,7 +15,7 @@ prefixes `iac-`, `app-` and `dev-` only name the subject.
 |---|---|---|
 | `bearclave-infrastructure` | infrastructure as code applied by a pipeline, its modules and the shared pipelines | `terraform-modules`, `ci`, `iac-azure`, `iac-github`, `iac-home`, `iac-identity`, `iac-conditional-access`, `iac-intune`, `iac-exchange`, `iac-purview`, `iac-sentinel`, `terraform-provider-scc` |
 | `bearclave-knowhow` | how the organisation works: standards, know-how, tools, catalogues | `knowhow`, `governance`, `vs-code-extensions`, `office-templates`, `.github`, `content-sentinel` |
-| `applications` | applications and websites | `app-home`, `app-nas`, `app-web-bearclave`, `app-web-matejhrabalek` |
+| `applications` | applications and websites | `app-home`, `app-nas`, `app-web-bearclave`, `app-web-matejhrabalek`, `app-web-matejkamila` |
 | `dev-infrastructure` | a place to try things: empty twins of the infrastructure repositories and test repositories | `dev-terraform-modules`, `dev-ci`, every test repository `dev-*` |
 
 Archived repositories need no group and are skipped by the tools. A customer

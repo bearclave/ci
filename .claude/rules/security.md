@@ -93,8 +93,10 @@
 - A job that signs in with a write identity runs in its environment
   (deployment branches `main` only); nothing a pull request runs can reach
   it.
-- Production callers (`touches-production=true`) pin `bearclave/ci` to an
-  exact release, never a moving major tag.
+- Every caller, production included, calls `bearclave/ci` at the major tag
+  `@v2`. What vouches for it is the `ci` pull request the owner approved and
+  the tag ruleset: only the owner and `bearclave-bot` create or move `v*`
+  tags in `ci`, and the bot only from the job `release` on `main`.
 
 ## Reviews and what GitHub enforces
 

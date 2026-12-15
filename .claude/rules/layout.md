@@ -110,7 +110,8 @@ vocabulary.
   `manual-steps.md`, `out-of-scope.md`, `decisions.md`, `catalog.md`.
 - File names are English ([README.md](https://github.com/bearclave/governance/blob/main/standards/README.md#scope-and-language)).
 - A subfolder only once `docs/` has eight files or more.
-- The README links every file in `docs/`.
+- The README links every file in `docs/`; generated pages (the provider
+  pages of `terraform-provider-scc`) are linked as their folder.
 
 ## Exceptions
 

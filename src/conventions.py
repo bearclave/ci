@@ -1005,6 +1005,8 @@ def rule_collection_schema(repo, params, units, report):
 
 SCOPE_CONTEXT = {"mg": "mg.hcl", "sub": "subscription.hcl", "region": "region.hcl", "rg": "rg.hcl"}
 UNIT_FILES = {"terragrunt.hcl", ".terraform.lock.hcl"}
+# The temporary files of one pull request next to a unit (imports-left and moves-left report them after the apply).
+TEMP_FILES = {"imports.hcl", "moves.hcl", "removed.hcl"}
 
 
 def rule_scope_layout(repo, params, units, report):
@@ -1054,7 +1056,7 @@ def rule_scope_layout(repo, params, units, report):
             report.add("scope-layout", d + "/", 1, f"{d}/ has no {context}")
         may_unit = kind in ("mg", "sub", "rg")
         holds = " and ".join(x for x in (context, "its own unit" if may_unit else "") if x)
-        for f in sorted(own - {context} - (UNIT_FILES if may_unit else set())):
+        for f in sorted(own - {context} - (UNIT_FILES | TEMP_FILES if may_unit else set())):
             report.add("scope-layout", f"{d}/{f}", 1,
                        f"{f} does not belong in a {kind} folder: "
                        + (f"it holds {holds} only" if holds else "it holds folders only"))

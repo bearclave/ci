@@ -147,13 +147,15 @@ rules in `.claude/rules/` win over habits and defaults of the tool.
 - A script checks its prerequisites (tools on PATH, sign-in, branch, the
   object) before its first step that cannot be undone, prints what it will do,
   and is dry-run or `bash -n` and shellcheck checked by the agent first.
-- A release is always `tools/release.sh` of `bearclave/ci` run by the owner,
-  never a chain of `git tag`, `git push` and `gh release create`.
+- A minor or patch release happens by itself after the merge
+  ([versioning.md](https://github.com/bearclave/governance/blob/main/standards/versioning.md#releasing)); a major is `tools/release.sh` of
+  `bearclave/ci` run by the owner, never a chain of `git tag`, `git push` and
+  `gh release create`.
 
 **After the work**
 
 - Done means seen: the run on `main` is green (apply and verify; for a
-  release also `major-tag.yml` and `ci-pins.yml`). Report what was seen, with
+  release also its job `release`). Report what was seen, with
   the run link; a requested owner action is followed up until its result is
   seen.
 - A mistake or trap found during the task becomes a one-line rule in the

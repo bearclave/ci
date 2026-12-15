@@ -10,8 +10,8 @@ what runs, and the apply run is its record.
 
 | Repository | Versioned | Consumers pin |
 |---|---|---|
-| `ci` | yes | `@v2` (major tag), production repositories the exact `@v2.3.1` |
-| `terraform-modules` | yes | `modules_ref` in `account.hcl` of every Terragrunt repository, always a tag `vX.Y.Z` |
+| `ci` | yes | `@v2`, the major tag, everywhere |
+| `terraform-modules` | yes | `modules_ref` in `account.hcl` of every Terragrunt repository, always a tag `vX.Y.Z`, raised quarterly by `deps.yml` |
 | `terraform-provider-scc` | yes | the `bearclave/scc` version in `account.hcl` of `iac-purview`, from the Terraform Registry |
 | `app-home` | yes | the image `:vX.Y.Z` its release publishes; a release is a promotion ([below](#applications)) |
 | `app-web-*` | yes | nobody pins: `prod` is what runs, the tag records each promotion ([below](#applications)) |
@@ -22,28 +22,27 @@ what runs, and the apply run is its record.
 
 ## Repositories without a tag yet
 
-`office-templates` is versioned by this standard but has no tag yet. It gets
-`v1.0.0` with the next change a consumer receives: when it next hands
-templates to the website. With no earlier tag the first version is `v1.0.0`;
-after it, the rules of [Releasing](#releasing) apply.
+A versioned repository without a tag gets `v1.0.0` from its first merge
+with a release effect, like any other release ([Releasing](#releasing)).
 
 ## When to release
 
-An agent applies this rule after every merge it was part of, and the owner
-before a consumer needs a change:
-
 | Repository | Release when | Who |
 |---|---|---|
-| `ci` | a merged pull request since the last tag has a release effect (below) and a caller needs it - **at most once a week**, batching what was merged; a security fix or a broken pipeline at once. Every release reaches the pinned repositories as pull requests with a whole-tree plan | the owner runs `tools/release.sh`; `major-tag.yml` and `ci-pins.yml` follow |
-| `terraform-modules` | a consumer is to receive a module change: release first, then bump `modules_ref` in the consumer by hand (Dependabot does not read it), its plan in that pull request | the owner |
+| `ci`, `terraform-modules`, `office-templates` | every merge to `main` with a release effect (below), at once | the pipeline on `main`: `release.yml` of `bearclave/ci` as `bearclave-bot` ([Releasing](#releasing)); a major by the owner |
+| `terraform-provider-scc` | a change `iac-purview` needs | the owner, `tools/release.sh` of that repository |
 | `app-home`, `app-web-*` | the change is to run in production: `promote` ([below](#applications)) | the owner starts `promote`; the App `bearclave-promote` tags |
-| `office-templates` | the templates are handed to the website | the owner |
 | `vs-code-extensions` | in the pull request that changes an extension: its `package.json` version is bumped there | the author |
 
 - No release for `docs`, `test`, `ci` and `chore` alone.
 - An agent never tags or publishes a release (the settings deny `git tag`,
-  `gh release create`): it says in its reply that a release is due, with the
-  version worked out below and the commands of [Releasing](#releasing).
+  `gh release create`). The title of a pull request decides its release, so
+  the agent picks the type with that in mind and names the version in the
+  description; a major it leaves to the owner with the commands of
+  [Releasing](#releasing).
+- The consumers follow on their own: `@v2` moves with each release of `ci`,
+  `modules_ref` is raised by the quarterly `deps` pull request or by the pull
+  request that needs the module change.
 
 ## Version numbers
 
@@ -62,56 +61,48 @@ Before `v1.0.0` (a new repository), breaking changes bump the minor.
 
 ## Tags
 
-- **Release tag** `vX.Y.Z`: annotated, signed (`tag.gpgsign`), on a commit of
-  `main`, never moved or deleted. `gh release create` for a tag that does not
-  exist makes a lightweight, unsigned tag on GitHub: never used;
-  `major-tag.yml` and `ci-pins.yml` refuse such a release. The tag ruleset in `iac-github` refuses an
-  update or deletion. An application's tag is the exception: annotated, made
-  by the App `bearclave-promote` and not signed by the owner, on the commit `prod` was
-  moved to ([below](#applications)).
+- **Release tag** `vX.Y.Z`: annotated, on a commit of `main`, never moved or
+  deleted (the tag ruleset in `iac-github` refuses an update or deletion).
+  Made by the App `bearclave-bot` (`ci`, `terraform-modules`,
+  `office-templates`) or `bearclave-promote` (applications), unsigned: the
+  rulesets let only an owner and that App create `v*` tags in those
+  repositories. A major release and `terraform-provider-scc` keep the
+  owner's tag signed by his key.
 - **Major tag** `vX` (only in `ci`): moves to the newest `vX.Y.Z`, so that
-  callers on `@v2` get fixes. Only the owner and the GitHub App
+  every caller on `@v2` gets it at once. Only the owner and the GitHub App
   `bearclave-bot` may move it (tag ruleset); `vX` is a lightweight ref to
-  the release's commit.
+  the release's commit, moved only forward.
 - No other tags. No `latest`, no date tags.
 
 ## Releasing
 
-A release is made by the owner, by hand, with a tag signed by his key; a
-workflow cannot sign as him, and the ruleset `version-tags-creation` lets
-only organisation owners create `v*` tags. Applications are released by
-`promote` instead ([Applications](#applications)).
+**Minor and patch: by themselves.** In `ci`, `terraform-modules` and
+`office-templates` the pipeline on `main` ends with the job `release`
+(`release.yml` of `bearclave/ci`). After the checks of the merge passed it:
 
-1. Merge everything that belongs to the release: the tag goes on `main`
-   after the pull requests are `MERGED` (not auto-merge on); a tag cannot be
-   moved.
-2. Run `tools/release.sh <repo-path> --dry-run` of `bearclave/ci`: it checks
-   that the clone is a clean copy of `origin/main`, computes the version from
-   the pull request titles since the last tag by `src/release_version.py`
-   (the rules above), lists those titles and stops. It refuses when it is not
-   run in a terminal, when a tool or the sign-in it needs is missing
-   (`gh`, `gpg`, `git`), when an open pull request has auto-merge on or is
-   approved and mergeable (it may be about to land; `--force-open`), when
-   nothing calls for a release and when the version asked for differs from
-   the computed one (`--force-version`, never below the last tag).
-3. Run `tools/release.sh <repo-path> [vX.Y.Z]` without `--dry-run`: after the
-   version is typed it makes the signed tag, pushes it and runs
-   `gh release create --verify-tag --generate-notes`. It is the only way to
-   release, never a chain of `git tag`, `git push` and `gh release create`.
-   The workflow `release.yml` of `bearclave/ci` is not used to publish: it
-   would create an unsigned tag, and no `RELEASE_TOKEN` secret exists.
+1. works out the version from the pull request titles since the last tag
+   (`src/release_version.py`, the rules above); nothing to release, it ends;
+2. for a major, ends with the commands for the owner in the run summary
+   and releases nothing;
+3. otherwise signs in to Azure as `sp-ci-release` (environment `release`,
+   `main` only), reads the key of `bearclave-bot` from `kv-githubbot`,
+   creates the annotated tag on the merged commit and publishes the release
+   with notes generated from the pull requests;
+4. in `ci`, moves the major tag `v2` to it.
 
-   In `ci` the major tag then moves by itself: publishing the release runs
-   `major-tag.yml`, which moves `v2` as `bearclave-bot` to a published,
-   non-pre-release release with a verified signed tag, only forward. Check
-   it with `gh run list --repo bearclave/ci --workflow major-tag.yml --limit 1`.
-   The manual fallback, and the first tag of a new major (`v3`), is
-   `tools/move-major-tag.sh v2.5.0` in `ci`, run by the owner.
+A failed `release` job is fixed by a new merge, never by a tag by hand.
 
-4. The release notes are grouped by the `type:*` labels of the pull requests
-   (`.github/release.yml`, managed): Breaking changes, Features, Fixes,
-   Performance, Dependencies, Other. Edit the generated notes only to add
-   upgrade steps for a breaking change.
+**Major: the owner.** `tools/release.sh <repo-path> --dry-run` of
+`bearclave/ci`, then without `--dry-run`: it checks that the clone is a clean
+copy of `origin/main`, computes the version, makes the signed tag, pushes it
+and publishes the release. In `ci` the first tag of the new major (`v3`) is
+`tools/move-major-tag.sh v3.0.0`, run by the owner. Never a chain of
+`git tag`, `git push` and `gh release create`.
+
+The release notes are grouped by the `type:*` labels of the pull requests
+(`.github/release.yml`, managed): Breaking changes, Features, Fixes,
+Performance, Dependencies, Other. Edit the generated notes only to add
+upgrade steps for a breaking change.
 
 `terraform-provider-scc` has its own `tools/release.sh vX.Y.Z` (in that
 repository, run by the owner on his Mac): the tag, then goreleaser signs the
@@ -120,8 +111,8 @@ artefacts with the key from Key Vault and publishes them for the Registry
 
 ## Applications
 
-`app-web-bearclave`, `app-web-matejhrabalek` and `app-home` are released by
-promoting a commit of `staging` to production
+`app-web-bearclave`, `app-web-matejhrabalek`, `app-web-matejkamila` and
+`app-home` are released by promoting a commit of `staging` to production
 ([workflow.md](https://github.com/bearclave/governance/blob/main/standards/workflow.md#applications-staging-and-prod)), never by hand.
 The workflow `promote` (`bearclave/ci` `promote.yml`, run by the owner from
 `staging`):
@@ -142,7 +133,7 @@ key. What vouches for it is the rulesets (only an owner and
 `bearclave-promote` create `v*` tags in an application, only
 `bearclave-promote` moves `prod`), the App being installed on the
 applications only, and the staging and production runs it checked.
-Every other versioned repository keeps the owner's signed tags. A rollback
+A rollback
 is a revert and a new promotion, so a version is never re-tagged or reused.
 
 ## vs-code-extensions
