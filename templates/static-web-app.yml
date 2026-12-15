@@ -257,7 +257,10 @@ jobs:
     if: inputs.staging-swa-name == '' && github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
-    environment: ${{ inputs.environment }}
+    # The URL is the link of the deployment on the run and the commit.
+    environment:
+      name: ${{ inputs.environment }}
+      url: ${{ inputs.url }}
     permissions:
       contents: read
       id-token: write
@@ -363,7 +366,11 @@ jobs:
       && github.event_name == 'pull_request' && github.event.action != 'closed'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
-    environment: ${{ inputs.preview-environment }}
+    # The URL the CLI printed: GitHub shows it on the pull request as
+    # "View deployment", with no comment and no pull-requests permission.
+    environment:
+      name: ${{ inputs.preview-environment }}
+      url: ${{ steps.deploy.outputs.url }}
     permissions:
       contents: read
       id-token: write
@@ -426,7 +433,9 @@ jobs:
       && github.ref == format('refs/heads/{0}', inputs.staging-branch)
     runs-on: ubuntu-24.04
     timeout-minutes: 15
-    environment: ${{ inputs.staging-environment }}
+    environment:
+      name: ${{ inputs.staging-environment }}
+      url: ${{ inputs.staging-url || steps.deploy.outputs.url }}
     # Deployments to an environment never overlap, whatever the caller's group.
     concurrency:
       group: deploy-staging-${{ github.repository }}
@@ -455,7 +464,9 @@ jobs:
       && github.ref == format('refs/heads/{0}', inputs.prod-branch)
     runs-on: ubuntu-24.04
     timeout-minutes: 15
-    environment: ${{ inputs.environment }}
+    environment:
+      name: ${{ inputs.environment }}
+      url: ${{ inputs.url || steps.deploy.outputs.url }}
     concurrency:
       group: deploy-prod-${{ github.repository }}
       cancel-in-progress: false
