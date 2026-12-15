@@ -219,5 +219,99 @@ class PlanRepo(unittest.TestCase):
         self.assertEqual(plan.changed(originals), {})
 
 
+LOCK = """# This file is maintained automatically by "terraform init".
+
+provider "registry.terraform.io/azure/azapi" {
+  version     = "2.12.0"
+  constraints = "2.12.0"
+  hashes = [
+    "h1:old=",
+    "zh:old",
+  ]
+}
+
+provider "registry.terraform.io/hashicorp/azurerm" {
+  version     = "5.4.0"
+  constraints = ">= 5.0.0, 5.4.0"
+  hashes = [
+    "h1:aaa=",
+    "zh:bbb",
+  ]
+}
+"""
+
+
+class Locks(unittest.TestCase):
+    def test_set_lock_moves_one_block(self):
+        new = deps.set_lock(LOCK, "hashicorp/azurerm", "5.4.0", "5.15.0", ["h1:x=", "h1:y=", "zh:z"])
+        self.assertIn('version     = "5.15.0"\n  constraints = ">= 5.0.0, 5.15.0"', new)
+        self.assertIn('    "h1:x=",\n    "h1:y=",\n    "zh:z",\n  ]', new)
+        self.assertNotIn("h1:aaa=", new)
+        self.assertIn('version     = "2.12.0"', new)
+        self.assertIn('"h1:old="', new)
+
+    def test_set_lock_other_version_untouched(self):
+        self.assertEqual(deps.set_lock(LOCK, "hashicorp/azurerm", "5.3.0", "5.15.0", ["h1:x="]), LOCK)
+
+    def test_dirhash(self):
+        import base64, hashlib, io, zipfile
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as z:
+            z.writestr("terraform-provider-x_v1.0.0", b"binary")
+            z.writestr("LICENSE", b"text")
+        lines = "".join(f"{hashlib.sha256(d).hexdigest()}  {n}\n" for n, d in
+                        sorted([("LICENSE", b"text"), ("terraform-provider-x_v1.0.0", b"binary")]))
+        want = "h1:" + base64.b64encode(hashlib.sha256(lines.encode()).digest()).decode()
+        self.assertEqual(deps.dirhash(buf.getvalue()), want)
+
+
+class ModulesRef(unittest.TestCase):
+    def test_read_and_set(self):
+        text = 'locals {\n  modules     = "git::ssh://x"\n  modules_ref = "v8.0.0"\n}\n'
+        self.assertEqual(deps.modules_ref(text), "v8.0.0")
+        self.assertIn('modules_ref = "v8.2.0"', deps.set_modules_ref(text, "v8.2.0"))
+        self.assertIsNone(deps.modules_ref("locals {}"))
+
+
+class PlanTerragrunt(unittest.TestCase):
+    class FakeUp:
+        token = "t"
+
+        def tool(self, name):
+            return []
+
+        def provider(self, source):
+            return {"hashicorp/azurerm": [rel("5.15.0", 30)]}[source]
+
+        def lock_hashes(self, source, version):
+            return ["h1:new=", "zh:new"]
+
+        def github(self, repo):
+            return [{"version": "8.2.0", "tag": "v8.2.0", "published": NOW, "url": None},
+                    {"version": "9.0.0", "tag": "v9.0.0", "published": NOW, "url": None}]
+
+        def modules(self, tag):
+            return {"key-vault": "modules/azure/key-vault/schema.json"}
+
+    def test_providers_locks_modules_and_schemas(self):
+        from unittest import mock
+        account = 'locals {\n  modules_ref = "v8.0.0"\n  versions = {\n    azurerm = "5.4.0"\n  }\n}\n'
+        files = {"account.hcl": account, "_common/templates/versions.tf.tmpl":
+                 'azurerm = { source = "hashicorp/azurerm" }',
+                 "infrastructure/a/.terraform.lock.hcl": LOCK,
+                 ".github/schemas/key-vault.schema.json": "{}"}
+        with mock.patch.object(deps.gh, "file_text", return_value='{"new": 1}'):
+            plan, originals = deps.plan_repo("iac-x", files.get, "tools", self.FakeUp(), NOW,
+                                             tree=lambda: list(files))
+        changed = plan.changed(originals)
+        self.assertEqual(sorted(changed), [".github/schemas/key-vault.schema.json", "account.hcl",
+                                           "infrastructure/a/.terraform.lock.hcl"])
+        self.assertIn('modules_ref = "v8.2.0"', changed["account.hcl"])
+        self.assertIn('azurerm = "5.15.0"', changed["account.hcl"])
+        self.assertIn('"h1:new="', changed["infrastructure/a/.terraform.lock.hcl"])
+        self.assertEqual(changed[".github/schemas/key-vault.schema.json"], '{"new": 1}')
+        self.assertIn("v9.0.0", [m[2] for m in plan.majors])
+
+
 if __name__ == "__main__":
     unittest.main()

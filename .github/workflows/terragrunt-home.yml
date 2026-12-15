@@ -95,7 +95,7 @@ on:
         type: boolean
         default: true
       conventions-config:
-        description: Path of the conventions file (default .github/conventions.yaml, or conventions.yaml where it is still in the root)
+        description: Path of the conventions file (default .github/conventions.yaml)
         type: string
         default: ""
       sentinel-lint:
@@ -233,7 +233,7 @@ jobs:
 
           Prints `relevant=true` or `relevant=false`. A path counts when it matches
           <relevant-regex> (grep -E syntax that Python reads the same way, e.g.
-          '^(tenant/|_common/|\\.github/)|^(root|account)\\.hcl$') and is not one of
+          '^(infrastructure/|_common/|\\.github/)|^(root|account)\\.hcl$') and is not one of
           the paths that never reach a plan:
 
           - anything under .github/ but the workflows, tool-versions.env and
@@ -1918,7 +1918,6 @@ jobs:
           __CI_EOF__
           if [ -z "$CONFIG" ]; then
             CONFIG=.github/conventions.yaml
-            [ -f "$CONFIG" ] || CONFIG=conventions.yaml
           fi
           if [ ! -f "$CONFIG" ]; then
             echo "::error::$CONFIG not found"
@@ -2410,7 +2409,6 @@ jobs:
           __CI_EOF__
           if [ -z "$CONFIG" ]; then
             CONFIG=.github/sentinel-lint.yaml
-            [ -f "$CONFIG" ] || CONFIG=sentinel-lint.yaml
           fi
           if [ ! -f "$CONFIG" ]; then
             echo "::error::$CONFIG not found"

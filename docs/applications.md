@@ -188,11 +188,12 @@ claims['sub'] eq 'repo:bearclave@328058774/<repository>@<repository id>:environm
 repository and file are exact, so a workflow of another owner or repository
 does not match; the wildcard is only on the tag and covers every exact pin
 and `v2`, so the credential is never re-created for a release. Only the
-owner creates `v*` tags in `ci`. A job that runs anything else in the
+owner and `bearclave-bot` (the job `release` on `main`) create `v*` tags in
+`ci`. A job that runs anything else in the
 environment `promote`, or calls `promote.yml` from a branch, is refused at
 sign-in. Customising the OIDC subject with `job_workflow_ref` instead would
-change the subject of every job of the repository and, with the exact pin
-in it, at every pin bump; it is not used.
+change the subject of every job of the repository and with every release;
+it is not used.
 
 ## Rollback
 

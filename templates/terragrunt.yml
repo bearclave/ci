@@ -93,7 +93,7 @@ on:
       relevant-paths:
         description: Regular expression of the paths whose change needs a plan (grep -E over the changed files)
         type: string
-        default: '^(infrastructure/|tenant/|_common/|\.github/)|^(root|account)\.hcl$'
+        default: '^(infrastructure/|_common/|\.github/)|^(root|account)\.hcl$'
       environment:
         description: Environment of the apply job; its branch policy allows main only
         type: string
@@ -118,7 +118,7 @@ on:
         type: boolean
         default: true
       conventions-config:
-        description: Path of the conventions file (default .github/conventions.yaml, or conventions.yaml where it is still in the root)
+        description: Path of the conventions file (default .github/conventions.yaml)
         type: string
         default: ""
       sentinel-lint:
@@ -126,7 +126,7 @@ on:
         type: boolean
         default: false
       sentinel-config:
-        description: Path of the Sentinel lint config (default .github/sentinel-lint.yaml, or sentinel-lint.yaml where it is still in the root)
+        description: Path of the Sentinel lint config (default .github/sentinel-lint.yaml)
         type: string
         default: ""
       principal-refs:

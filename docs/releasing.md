@@ -6,10 +6,10 @@ this page holds what is specific to `ci`.
 
 ## Versions
 
-- Every release is a signed tag `v2.Y.Z` and a GitHub release; the major
-  tag `v2` moves to the newest.
-- Callers use `@v2`; repositories that touch production pin `@v2.Y.Z` and
-  get the bump as a pull request (`ci-pins.yml`).
+- Every release is an annotated tag `v2.Y.Z` and a GitHub release; the
+  major tag `v2` moves to the newest.
+- Every caller uses `@v2`, the production repositories included: a release
+  reaches every repository with its next run, and no pin is bumped anywhere.
 - A change that would break callers (a new required input, a renamed job
   and with it the check name) is a major version.
 - `v1` stays where it is for anything that still calls it; it gets no
@@ -33,48 +33,29 @@ gh api repos/gitleaks/gitleaks/releases/tags/v8.30.1 \
   --jq '.assets[] | select(.name | test("linux_x64")) | .digest'
 ```
 
-## Cadence
-
-Every release fans out a `ci-pins` pull request to each repository that pins
-`v2.Y.Z`, and in a Terragrunt repository each of those plans the whole
-tree, which costs Actions minutes. So:
-
-- **At most one release a week**, on a fixed day (Monday), collecting what
-  merged since. Merge as often as needed; releasing is the owner's choice and
-  a merge alone changes nothing for a pinned caller.
-- **Out of cadence only for** a fix to a broken pipeline, a security fix, or
-  something a repository is blocked on. Say which in the release notes.
-- `ci-pins.py` does not bump a repository when none of the workflows it calls
-  changed between its pin and the release (an `iac-*` repository is left
-  alone by a release that only touches `container.yml`), and refuses a tag
-  that is lightweight or not verified signed. A skipped repository is listed
-  in the summary of the run; its pin catches up with the next release that
-  does change a workflow it calls.
-
 ## Making a release
 
-`ci` is released by the owner, with `tools/release.sh`, the only way to
-release ([versioning.md](https://github.com/bearclave/governance/blob/main/standards/versioning.md#releasing)):
-its tags are signed, which a workflow cannot do. `release.yml` works out the
-same version and notes in its dry run. An agent only says that a release is due.
+**Minor and patch: by themselves.** A merge to `main` runs `ci.yml` on the
+push, whose only job is `release` (`release.yml`, the same reusable workflow
+`terraform-modules` and `office-templates` call): it works out the version
+from the pull request titles since the last tag (`src/release_version.py`)
+and, when there is one, signs in as `sp-ci-release` (environment `release`),
+reads the key of `bearclave-bot` from `kv-githubbot`, creates the annotated
+tag on the merged commit, publishes the release with generated notes and
+moves `v2` forward to it (`src/release.py`). The title of the pull request
+decides: `feat` minor, `fix`/`perf`/`refactor`/`deps`/`revert` patch,
+`docs`/`test`/`ci`/`chore` nothing. A failed job is fixed by the next merge.
 
-1. Change the workflow in a pull request; merge it once its own run is
-   green.
-2. From a clone of `ci`, at a terminal:
+Check it with `gh run list --repo bearclave/ci --workflow ci.yml --branch main --limit 1`.
 
-   ```bash
-   tools/release.sh <repo-path> --dry-run   # the checks and the version
-   tools/release.sh <repo-path>             # type the version to confirm
-   ```
+**Major: the owner.** The job stops at a `!` title and puts the commands in
+its summary:
 
-   The script is described in the [README](../README.md).
-3. Publishing runs `major-tag.yml` (moves `v2` as `bearclave-bot`) and
-   `ci-pins.yml` (a pull request in every repository that pins an older
-   `v2.Y.Z`). Check them with
-   `gh run list --workflow major-tag.yml --limit 1`.
-4. The next pull request of a caller on `@v2` runs the new release; the
-   pinned callers run it in their `ci-pins` pull request.
+```bash
+tools/release.sh <repo-path> --dry-run   # the checks and the version
+tools/release.sh <repo-path>             # type the version to confirm
+tools/move-major-tag.sh v3.0.0           # the first tag of the new major
+```
 
-**Fallback.** When `major-tag.yml` fails, and for the first tag of a new
-major, the owner runs `tools/move-major-tag.sh v2.5.0`. It force-pushes the
-major tag, so an agent never runs it.
+The script is described in the [README](../README.md). Both force-push or
+sign as the owner, so an agent never runs them.

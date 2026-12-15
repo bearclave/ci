@@ -1,10 +1,11 @@
-# The workflows of this repository checked on this repository: a pull request
-# runs them from its own branch, so a change is tried out before a release
-# tag moves and every other repository picks it up.
+# The workflows of this repository checked on itself, and the release of each merge (README, release).
 name: ci
 
 on:
   pull_request:
+    branches: [main]
+  # A merge only releases: its tree is what the pull request checked (main-up-to-date).
+  push:
     branches: [main]
   # main holds only what a pull request already checked; the weekly run is
   # there for new gitleaks rules over the old history.
@@ -21,12 +22,14 @@ concurrency:
 
 jobs:
   security:
+    if: github.event_name != 'push'
     uses: ./.github/workflows/security.yml
     permissions:
       contents: read
 
   # The scripts the workflows carry, and the workflows written from them.
   pipeline:
+    if: github.event_name != 'push'
     uses: ./.github/workflows/checks.yml
     permissions:
       contents: read
@@ -41,3 +44,10 @@ jobs:
         python3 src/conventions.py "$RUNNER_TEMP/conventions.json" . --skip todo-issue,markdown-links
         yq -o=json . tests/fixtures/sentinel-selftest.yaml >"$RUNNER_TEMP/sentinel-lint.json"
         python3 src/sentinel_lint.py "$RUNNER_TEMP/sentinel-lint.json" .
+
+  release:
+    if: github.event_name == 'push'
+    uses: ./.github/workflows/release.yml
+    permissions:
+      contents: read
+      id-token: write

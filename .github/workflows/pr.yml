@@ -653,7 +653,6 @@ jobs:
           __CI_EOF__
           yq -o=json '.' "$RUNNER_TEMP/layout.yaml" >"$RUNNER_TEMP/layout.json"
           config=.github/conventions.yaml
-          [ -f "$config" ] || config=conventions.yaml
           if [ -f "$config" ]; then
             yq -o=json '.layout // {}' "$config" >"$RUNNER_TEMP/layout-exceptions.json"
           else
@@ -2489,7 +2488,6 @@ jobs:
               sys.exit(cli(sys.argv[1:]))
           __CI_EOF__
           config=.github/conventions.yaml
-          [ -f "$config" ] || config=conventions.yaml
           if [ -f "$config" ]; then
             yq -o=json '.' "$config" >"$RUNNER_TEMP/conventions.json"
           else

@@ -8,9 +8,8 @@
     @@include src/exception_review.py@@
     __CI_EOF__
     args=()
-    for pair in conventions:.github/conventions.yaml conventions:conventions.yaml \
-        sentinel:.github/sentinel-lint.yaml sentinel:sentinel-lint.yaml \
-        trivy:.github/trivyignore.yaml trivy:.trivyignore.yaml; do
+    for pair in conventions:.github/conventions.yaml sentinel:.github/sentinel-lint.yaml \
+        trivy:.github/trivyignore.yaml; do
       kind=${pair%%:*} file=${pair#*:}
       # The first of the two paths of a kind wins (.github/ before the root).
       case " ${args[*]} " in *" $kind="*) continue ;; esac

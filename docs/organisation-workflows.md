@@ -8,13 +8,12 @@ No secret in GitHub. The identities: [identities.md](identities.md).
 
 | Workflow | When | Environment, identity | What |
 |---|---|---|---|
-| `deps.yml` (`src/deps.py`) | Mondays (actions), the 2nd of the month (tools, providers) | `deps`, `sp-ci-deps` | one `deps` pull request per repository and scope |
-| `ci-pins.yml` (`src/ci_pins.py`) | a published release | `deps`, `sp-ci-deps` | moves the `bearclave/ci@vX.Y.Z` pins of every repository to the new release |
-| `major-tag.yml` (`src/major_tag.py`) | a published release | `major-tag`, `sp-ci-major-tag` | moves `v2` to the release |
+| `deps.yml` (`src/deps.py`) | quarterly, the 2nd of January, April, July and October | `deps`, `sp-ci-deps` | one `deps` pull request per repository and scope |
+| `release.yml` (`src/release.py`) | the push of a merge to `main` of `ci`, `terraform-modules`, `office-templates` | `release`, `sp-ci-release` | tags and publishes a minor or patch release, in `ci` moves `v2` ([releasing.md](releasing.md)) |
 | `project-sync.yml` (`src/project_sync.py`) | daily 06:15 UTC | `project-sync`, `sp-project-sync` | adds every open issue and pull request to the Project of its repository's group |
 | `housekeeping.yml` (`src/housekeeping.py`) | Mondays | `project-sync`, `sp-project-sync` | the stale branches and pull requests of every repository, in one issue per repository |
 
-A manual run of `deps.yml`, `ci-pins.yml` and `housekeeping.yml` is a dry run
+A manual run of `deps.yml` and `housekeeping.yml` is a dry run
 by default. The pull requests and issues are assigned to `vars.OWNER` (the
 organisation variable); without it to nobody.
 
@@ -26,8 +25,8 @@ merges it:
 
 | Scope | When | What |
 |---|---|---|
-| `actions` | Mondays | the actions pinned in `templates/` and in this repository's own workflows, then `tools/build.py` |
-| `tools` | the 2nd of the month | `.github/tool-versions.env` of every repository (version and sha256), the security tools in `templates/security.yml`, the providers pinned in `root.hcl`/`account.hcl` of the Terragrunt repositories; the lower bounds of the module repositories only in the run summary |
+| `actions` | quarterly | the actions pinned in `templates/` and in this repository's own workflows, then `tools/build.py` |
+| `tools` | quarterly | `.github/tool-versions.env` of every repository (version and sha256), the security tools in `templates/security.yml`, the providers pinned in `root.hcl`/`account.hcl` of the Terragrunt repositories with their block in every `.terraform.lock.hcl` (the hashes of `linux_amd64` and `darwin_arm64` from the Registry, each zip checked against its shasum), `modules_ref` to the newest release of `terraform-modules` of the same major with the schema copies in `.github/schemas/`; the lower bounds of the module repositories only in the run summary |
 
 A version is proposed when it is a release at least 7 days old and of the
 same major; a newer major is only listed. A pull request still open on the
@@ -41,25 +40,6 @@ generated workflows, not `templates/`. Dependabot security updates stay on.
 gh workflow run deps.yml -f scope=all                  # dry run
 GH_TOKEN=$(gh auth token) python3 src/deps.py --dry-run --scope tools --repo iac-azure   # locally
 ```
-
-## ci-pins.yml
-
-Every repository whose `.github/workflows/` pins `bearclave/ci/...@vX.Y.Z` to
-an older release of the same major gets a pull request from `deps/ci`, or its
-open one is moved to the new release; the owner merges it after its plan.
-`@v2` callers and other majors are left alone.
-
-```bash
-gh workflow run ci-pins.yml -f release=v2.5.0          # dry run
-GH_TOKEN=$(gh auth token) python3 src/ci_pins.py --dry-run v2.5.0
-```
-
-## major-tag.yml
-
-Moves `v2` only to a published, non-pre-release `vX.Y.Z` with a verified
-signed tag that is the newest of its major, never backwards. `v2` becomes a
-lightweight ref to the release's commit. The `major-tags` ruleset lets only an
-organisation owner and `bearclave-bot` move it.
 
 ## project-sync.yml
 

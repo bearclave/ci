@@ -1,15 +1,21 @@
 #!/usr/bin/env python3
 """Keeps the pinned tools, Terraform providers and actions current.
 
-Run by .github/workflows/deps.yml as the GitHub App bearclave-bot (see
-github_bot.py). Dependabot reads none of these pins, or (the actions of
-this repository) bumps the generated workflows instead of templates/:
+Run quarterly by .github/workflows/deps.yml as the GitHub App
+bearclave-bot (see github_bot.py). Dependabot reads none of these pins, or
+(the actions of this repository) bumps the generated workflows instead of
+templates/:
 
   tools      NAME_VERSION / NAME_SHA256 in .github/tool-versions.env of every
              repository, and the security tools in templates/security.yml
   providers  the exact versions in `versions = { ... }` of root.hcl or
-             account.hcl (Terragrunt repositories); module lower bounds
-             (`>= 5.0`) are only reported
+             account.hcl (Terragrunt repositories), with the provider's
+             block in every .terraform.lock.hcl (hashes of linux_amd64 and
+             darwin_arm64, as `terraform providers lock` writes them);
+             module lower bounds (`>= 5.0`) are only reported
+  modules    modules_ref in account.hcl: the newest vX.Y.Z of
+             terraform-modules of the same major (no cooldown: our own
+             releases), with the copies in .github/schemas/
   actions    `uses: owner/repo@<sha> # vX.Y.Z` in templates/ and the
              workflows of this repository that are not generated; then
              tools/build.py writes the generated ones
@@ -28,21 +34,25 @@ new is proposed there until it is merged or closed.
 
 Usage: deps.py [--scope all|tools|actions] [--dry-run] [--repo NAME ...]
 
-  --scope tools    tools and providers (monthly)
-  --scope actions  actions of this repository (weekly)
+  --scope tools    tools, providers and modules_ref
+  --scope actions  actions of this repository
   --dry-run        read only and print the changes as diffs; reads with
                    GH_TOKEN when it is set, else as the bot
   --repo NAME      only these repositories (repeatable)
 """
+import base64
 import datetime
 import difflib
 import hashlib
+import io
+import json
 import os
 import pathlib
 import re
 import subprocess
 import sys
 import urllib.parse
+import zipfile
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import github_bot as gh  # noqa: E402
@@ -71,6 +81,11 @@ TOOL_FILES = (".github/tool-versions.env",)
 PROVIDER_FILES = ("root.hcl", "account.hcl")
 SOURCE_FILES = ("_common/templates/versions.tf.tmpl",)
 CI_TOOL_FILES = ("templates/security.yml",)
+LOCK_FILE = ".terraform.lock.hcl"
+# The platforms whose h1 hash a lock file carries (toolchain.md).
+LOCK_PLATFORMS = (("linux", "amd64"), ("darwin", "arm64"))
+MODULES_REPOSITORY = "terraform-modules"
+SCHEMAS = ".github/schemas/"
 
 
 # --- versions ------------------------------------------------------------------
@@ -154,6 +169,43 @@ def set_provider(text: str, name: str, version: str) -> str:
     if n != 1:
         raise KeyError(name)
     return text[:m.start(2)] + new_block + text[m.end(2):]
+
+
+def set_lock(text: str, source: str, old: str, new: str, hashes: list) -> str:
+    """text of a .terraform.lock.hcl with the block of source moved from old to new."""
+    pattern = re.compile(r'(provider "registry\.terraform\.io/' + re.escape(source.lower())
+                         + r'" \{\n  version     = ")' + re.escape(old)
+                         + r'("\n  constraints = ")([^"]*)("\n  hashes = \[\n).*?(\n  \]\n\})', re.S)
+
+    def repl(m):
+        constraints = re.sub(r"(?<![\d.])" + re.escape(old) + r"(?![\d.])", new, m.group(3))
+        lines = ",\n".join(f'    "{h}"' for h in hashes) + ","
+        return m.group(1) + new + m.group(2) + constraints + m.group(4) + lines + m.group(5)
+    return pattern.sub(repl, text)
+
+
+def dirhash(data: bytes) -> str:
+    """The h1 hash of a provider zip (Go dirhash.Hash1 over its files)."""
+    archive = zipfile.ZipFile(io.BytesIO(data))
+    h = hashlib.sha256()
+    for name in sorted(n for n in archive.namelist() if not n.endswith("/")):
+        h.update(f"{hashlib.sha256(archive.read(name)).hexdigest()}  {name}\n".encode())
+    return "h1:" + base64.b64encode(h.digest()).decode()
+
+
+MODULES_REF = re.compile(r'^(\s*modules_ref\s*=\s*")(v\d+\.\d+\.\d+)(")', re.M)
+
+
+def modules_ref(text: str):
+    m = MODULES_REF.search(text)
+    return m.group(2) if m else None
+
+
+def set_modules_ref(text: str, ref: str) -> str:
+    new, n = MODULES_REF.subn(lambda m: m.group(1) + ref + m.group(3), text)
+    if n != 1:
+        raise KeyError("modules_ref")
+    return new
 
 
 SOURCE = re.compile(r'([a-z0-9_-]+)\s*=\s*\{\s*source\s*=\s*"([^"]+)"', re.S)
@@ -242,6 +294,35 @@ class Upstream:
             return hashlib.sha256(data).hexdigest()
         raise LookupError(f"{name} {release['version']}: no asset {want}")
 
+    def lock_hashes(self, source: str, version: str) -> list:
+        """The hashes terraform providers lock writes for LOCK_PLATFORMS:
+        h1 of each platform's zip (its shasum checked), zh of every file in
+        the release's SHA256SUMS."""
+        def fetch():
+            ns, name = source.lower().split("/")
+            base = f"https://registry.terraform.io/v1/providers/{ns}/{name}/{version}/download"
+            hashes, sums_url = [], None
+            for os_name, arch in LOCK_PLATFORMS:
+                meta = json.loads(gh.request("GET", f"{base}/{os_name}/{arch}", raw=True))
+                data = gh.request("GET", meta["download_url"], raw=True)
+                if hashlib.sha256(data).hexdigest() != meta["shasum"]:
+                    raise LookupError(f"{source} {version} {os_name}_{arch}: shasum does not match")
+                hashes.append(dirhash(data))
+                sums_url = meta["shasums_url"]
+            for line in gh.request("GET", sums_url, raw=True).decode().splitlines():
+                if line.strip():
+                    hashes.append("zh:" + line.split()[0])
+            return sorted(hashes)
+        return self._once(("lock", source.lower(), version), fetch)
+
+    def modules(self, tag: str) -> dict:
+        """{module directory name: path of its schema.json} in terraform-modules at tag."""
+        def fetch():
+            tree = gh.request("GET", f"/repos/{gh.ORG}/{MODULES_REPOSITORY}/git/trees/{tag}?recursive=1", self.token)
+            return {item["path"].split("/")[-2]: item["path"] for item in tree.get("tree", [])
+                    if item["type"] == "blob" and item["path"].endswith("/schema.json")}
+        return self._once(("modules", tag), fetch)
+
     def commit(self, repo: str, tag: str) -> str:
         def fetch():
             obj = gh.request("GET", f"/repos/{repo}/git/ref/tags/{tag}", self.token)["object"]
@@ -262,6 +343,7 @@ class Plan:
         self.changes = []    # (what, old, new, link)
         self.majors = []     # (what, current, newer major, link)
         self.notes = []
+        self.providers = []  # (source, old, new) bumped
 
     def edit(self, path: str, original: str, fn):
         self.files[path] = fn(self.files.get(path, original))
@@ -299,8 +381,64 @@ def plan_providers(plan: Plan, path: str, text: str, sources: dict, up: Upstream
             if same:
                 plan.edit(path, text, lambda t, n=name, v=same["version"]: set_provider(t, n, v))
                 plan.changes.append((f"{source} (`{path}`)", current, same["version"], same.get("url")))
+                plan.providers.append((source, current, same["version"]))
         except (gh.ApiError, gh.NotFound, KeyError) as e:
             plan.notes.append(f"`{source}` in `{path}`: not checked ({e})")
+
+
+def plan_locks(plan: Plan, read, lock_paths: list, up: Upstream, originals: dict) -> None:
+    """The bumped providers' blocks in every lock file of the repository."""
+    for source, old, new in plan.providers:
+        try:
+            hashes = up.lock_hashes(source, new)
+        except (gh.ApiError, gh.NotFound, LookupError, KeyError, ValueError) as e:
+            plan.notes.append(f"lock files of `{source}` {new}: not refreshed ({e}); the pipeline fails until they are")
+            continue
+        count = 0
+        for path in lock_paths:
+            text = read(path)
+            if text is None:
+                continue
+            originals.setdefault(path, text)
+            before = plan.files.get(path, text)
+            after = set_lock(before, source, old, new, hashes)
+            if after != before:
+                plan.files[path] = after
+                count += 1
+        if count:
+            plan.changes.append((f"{source} (`{LOCK_FILE}`, {count} units)", old, new, None))
+
+
+def plan_modules(plan: Plan, read, path: str, text: str, schema_paths: list, up: Upstream,
+                 originals: dict) -> None:
+    """modules_ref to the newest release of terraform-modules of its major, with the schema copies."""
+    current = modules_ref(text)
+    if not current:
+        return
+    try:
+        same, major = pick(current, up.github(f"{gh.ORG}/{MODULES_REPOSITORY}"),
+                           datetime.datetime.now(datetime.timezone.utc), cooldown=0)
+    except (gh.ApiError, gh.NotFound) as e:
+        plan.notes.append(f"`modules_ref` in `{path}`: not checked ({e})")
+        return
+    if major:
+        plan.majors.append((f"terraform-modules (`{path}` modules_ref)", current, major["tag"], major.get("url")))
+    if not same:
+        return
+    ref = same["tag"]
+    plan.edit(path, text, lambda t: set_modules_ref(t, ref))
+    plan.changes.append((f"terraform-modules (`{path}` modules_ref)", current, ref, same.get("url")))
+    modules = up.modules(ref)
+    for schema in schema_paths:
+        module = schema[len(SCHEMAS):-len(".schema.json")]
+        if module not in modules:
+            plan.notes.append(f"`{schema}`: no module `{module}` at {ref}, not refreshed")
+            continue
+        new = gh.file_text(f"{gh.ORG}/{MODULES_REPOSITORY}", modules[module], ref, up.token)
+        old = read(schema)
+        if new is not None and old is not None and new != old:
+            originals.setdefault(schema, old)
+            plan.files[schema] = new
 
 
 def plan_actions(plan: Plan, texts: dict, up: Upstream, now) -> None:
@@ -335,6 +473,13 @@ def remote_reader(repo: str, ref: str, token: str):
     return read
 
 
+def remote_tree(repo: str, ref: str, token: str):
+    def paths():
+        tree = gh.request("GET", f"/repos/{gh.ORG}/{repo}/git/trees/{ref}?recursive=1", token)
+        return [item["path"] for item in tree.get("tree", []) if item["type"] == "blob"]
+    return paths
+
+
 def local_reader(root: pathlib.Path):
     def read(path: str):
         p = root / path
@@ -351,7 +496,7 @@ def own_workflows(root: pathlib.Path) -> list:
     return paths
 
 
-def plan_repo(repo: str, read, scope: str, up: Upstream, now, list_files=None) -> tuple:
+def plan_repo(repo: str, read, scope: str, up: Upstream, now, list_files=None, tree=None) -> tuple:
     """(Plan, original texts) of one repository."""
     plan, originals = Plan(repo), {}
 
@@ -373,6 +518,14 @@ def plan_repo(repo: str, read, scope: str, up: Upstream, now, list_files=None) -
             text = load(path)
             if text:
                 plan_providers(plan, path, text, sources, up, now)
+        paths = tree() if tree else []
+        locks = [p for p in paths if p.split("/")[-1] == LOCK_FILE]
+        if plan.providers and locks:
+            plan_locks(plan, read, locks, up, originals)
+        account = load("account.hcl")
+        if account and repo != MODULES_REPOSITORY:
+            plan_modules(plan, read, "account.hcl", plan.files.get("account.hcl", account),
+                         [p for p in paths if p.startswith(SCHEMAS) and p.endswith(".schema.json")], up, originals)
     elif scope == "actions" and repo == THIS_REPO and list_files:
         texts = {p: load(p) for p in list_files()}
         plan_actions(plan, {p: t for p, t in texts.items() if t}, up, now)
@@ -401,7 +554,7 @@ def bounds_report(repo: str, token: str, ref: str, up: Upstream, now) -> list:
 
 # --- the pull request ---------------------------------------------------------------
 
-TITLES = {"tools": "deps: bump pinned tools and terraform providers",
+TITLES = {"tools": "deps: bump pinned tools, providers and modules",
           "actions": "deps: bump the actions of the shared workflows"}
 
 
@@ -413,9 +566,9 @@ def body(plan: Plan, scope: str, generated: list) -> str:
     rows = "\n".join(f"| {what} | {old} | {link(new, url)} |" for what, old, new, url in plan.changes)
     majors = "\n".join(f"- {what}: {old} -> {link(new, url)}" for what, old, new, url in plan.majors) or "none"
     notes = "\n".join(f"- {n}" for n in plan.notes)
-    why = ("Monthly check of the pinned tools and Terraform providers against their upstream releases "
+    why = ("Quarterly check of the pinned tools, Terraform providers and `modules_ref` against their releases "
            if scope == "tools" else
-           "Weekly check of the actions pinned in the shared workflows against their releases ")
+           "Quarterly check of the actions pinned in the shared workflows against their releases ")
     production = ("yes: the plan of this pull request shows what the new versions change"
                   if scope == "tools" and any(p in plan.files for p in PROVIDER_FILES + TOOL_FILES) else "no")
     parts = [
@@ -436,7 +589,8 @@ def body(plan: Plan, scope: str, generated: list) -> str:
         "- Destroyed or replaced: see the plan" if production != "no" else "- Destroyed or replaced: none",
         "- Manual steps after merge: none", "",
         "## Verification", "",
-        "The checksums are the `digest` GitHub publishes for each release asset (or the downloaded asset's own). "
+        "The checksums are the `digest` GitHub publishes for each release asset (or the downloaded asset's own); "
+        "the lock files carry the hashes of the provider zips the Registry serves, each checked against its shasum. "
         "The pipeline of this pull request runs with the new versions.", "",
         "## Review", "",
         "Read the release notes linked above. Opened by `bearclave-bot`; the owner approves and merges.", "",
@@ -513,7 +667,8 @@ def main(argv: list) -> int:
             else:
                 base_sha = gh.request("GET", f"/repos/{gh.ORG}/{name}/commits/{base}", read_token)["sha"]
                 read, list_files = remote_reader(name, base_sha, read_token), None
-            plan, originals = plan_repo(name, read, scope_, up, now, list_files)
+            tree = remote_tree(name, base_sha, read_token) if name != THIS_REPO else None
+            plan, originals = plan_repo(name, read, scope_, up, now, list_files, tree)
             if scope_ == "tools" and name.endswith("-modules"):
                 bounds += bounds_report(name, read_token, base_sha, up, now)
             generated = []

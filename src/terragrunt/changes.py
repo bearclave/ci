@@ -10,7 +10,7 @@ Markdown file count.
 
 Prints `relevant=true` or `relevant=false`. A path counts when it matches
 <relevant-regex> (grep -E syntax that Python reads the same way, e.g.
-'^(tenant/|_common/|\\.github/)|^(root|account)\\.hcl$') and is not one of
+'^(infrastructure/|_common/|\\.github/)|^(root|account)\\.hcl$') and is not one of
 the paths that never reach a plan:
 
 - anything under .github/ but the workflows, tool-versions.env and
