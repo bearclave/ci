@@ -63,12 +63,12 @@ A repository's plan therefore runs exactly the versions in its own
 | ESLint, `@eslint/js`, `globals` | `npx` at a pinned version, or the repository's `package.json` | `static-web-app`, `container`, `checks` |
 
 **One version across the organisation.** Every `tool-versions.env` that
-pins a tool pins the same version: today **Terraform 1.16.4** and
-**Terragrunt 1.1.6**. `deps.yml` bumps them in all repositories in the same
-month; a repository that falls behind is a `Debt` issue.
+pins a tool pins the same version: today **Terraform 1.17.2** and
+**Terragrunt 1.2.3**. `deps.yml` bumps them in all repositories in the same
+quarter; a repository that falls behind is a `Debt` issue.
 
 - **Bumps:** Dependabot does not read `tool-versions.env`; `deps.yml` in
-  `bearclave/ci` does, monthly (see [Dependency updates](#dependency-updates)).
+  `bearclave/ci` does, quarterly (see [Dependency updates](#dependency-updates)).
 - **New tool:** only when no existing tool or the image can do the job; it
   goes into `tool-versions.env` and the table above in the same pull request.
 
@@ -91,9 +91,11 @@ month; a repository that falls behind is a `Debt` issue.
 | Configuration (every Terragrunt repository) | the exact version, once, in `account.hcl` (`versions`), generated into every unit from `_common/templates/versions.tf.tmpl` | one place per repository; every unit runs the same provider |
 | `.terraform.lock.hcl` | committed in every unit, with hashes for `linux_amd64` and `darwin_arm64` | the provider binary is verified, not only its version |
 
-- Lock files are refreshed with
-  `terragrunt run --all providers lock -platform=linux_amd64 -platform=darwin_arm64`
-  in the same pull request that bumps a version.
+- Lock files are refreshed in the same pull request that bumps a version:
+  `deps.yml` rewrites the provider's block in every `.terraform.lock.hcl`
+  (hashes for `linux_amd64` and `darwin_arm64`, as
+  `terraform providers lock` writes them); by hand,
+  `terragrunt run --all providers lock -platform=linux_amd64 -platform=darwin_arm64`.
 - A provider bump is a `deps` pull request with its plan; a major version is
   its own pull request with the upgrade guide linked in Why.
 - `required_version` of Terraform is a lower bound in modules and follows
@@ -106,34 +108,37 @@ month; a repository that falls behind is a `Debt` issue.
 
 | What | Who keeps it current | How often |
 |---|---|---|
-| Actions in the shared workflows (`ci` `templates/`, its own workflows) | `deps.yml` in `ci`: new SHA and tag comment, then `tools/build.py` | weekly |
-| Tools in `.github/tool-versions.env` of every repository and `templates/security.yml` of `ci` | `deps.yml` in `ci`: version and sha256 (the release asset's `digest`), one pull request per repository | monthly |
-| Providers pinned in `account.hcl` | `deps.yml` in `ci` | monthly |
-| Provider lower bounds of the modules (`*-modules`) | not bumped; `deps.yml` lists them next to the latest release in its run summary | monthly |
-| `bearclave/ci@vX.Y.Z` pins | `ci-pins.yml` in `ci`, one pull request per pinned repository, only when a called workflow changed and the tag is signed | after each `ci` release (weekly at most) |
-| npm, Python (uv), Docker of applications | Dependabot, one grouped pull request per ecosystem ([templates/dependabot.yml](https://github.com/bearclave/governance/blob/main/standards/templates/dependabot.yml)) | monthly |
-| Go modules of `terraform-provider-scc` | Dependabot `gomod`, grouped, 7 days of cooldown | monthly |
-| The NAS runner image (`app-nas` `deploy/runner/compose.yaml`) | Dependabot `docker-compose`, 14 days of cooldown; GitHub stops giving jobs to a runner 63 days after a newer release | monthly |
-| The Azure CLI of the NAS runner (`ci` `templates/_fragments/self-hosted-tools.yml`) | by hand in `ci` | with the monthly tool bump |
+| Actions in the shared workflows (`ci` `templates/`, its own workflows) | `deps.yml` in `ci`: new SHA and tag comment, then `tools/build.py` | quarterly |
+| Tools in `.github/tool-versions.env` of every repository and `templates/security.yml` of `ci` | `deps.yml` in `ci`: version and sha256 (the release asset's `digest`), one pull request per repository | quarterly |
+| Providers pinned in `account.hcl`, with their lock files | `deps.yml` in `ci` | quarterly |
+| `modules_ref` in `account.hcl` | `deps.yml` in `ci`: the newest `vX.Y.Z` of the same major, in the same pull request | quarterly |
+| Provider lower bounds of the modules (`*-modules`) | not bumped; `deps.yml` lists them next to the latest release in its run summary | quarterly |
+| `bearclave/ci` | nothing to bump: every caller is on the major tag `@v2`, which moves with each release | at once |
+| npm, Python (uv), Docker of applications | Dependabot, one grouped pull request per ecosystem ([templates/dependabot.yml](https://github.com/bearclave/governance/blob/main/standards/templates/dependabot.yml)) | quarterly |
+| Go modules of `terraform-provider-scc` | Dependabot `gomod`, grouped, 7 days of cooldown | quarterly |
+| The NAS runner image (`app-nas` `deploy/runner/compose.yaml`) | Dependabot `docker-compose`, 14 days of cooldown; monthly, the one exception: GitHub stops giving jobs to a runner 63 days after a newer release | monthly |
+| The Azure CLI of the NAS runner (`ci` `templates/_fragments/self-hosted-tools.yml`) | by hand in `ci` | with the quarterly tool bump |
 | Security updates | Dependabot security updates (repository settings) | at once |
 | Actions in the other repositories | none: they only call `bearclave/ci` and the managed `pr.yml` | - |
+
+The quarterly runs are on the 2nd of January, April, July and October (a
+schedule starts hours late; nothing depends on the hour).
 
 - **Cooldown.** Only releases at least 7 days old; a compromised release is
   usually pulled within days. `deps.yml` proposes versions within the same
   major and lists a newer major in the pull request: a major is a pull
   request of its own, by hand, with the upgrade guide linked in Why.
-- **Who opens, who merges.** `deps.yml` and `ci-pins.yml` run as the GitHub
-  App `bearclave-bot` and open one `deps` pull request per repository
-  (branches `deps/tools`, `deps/actions`, `deps/ci`), labelled `type:deps`
+- **Who opens, who merges.** `deps.yml` runs as the GitHub
+  App `bearclave-bot` and opens one `deps` pull request per repository
+  (branches `deps/tools`, `deps/actions`), labelled `type:deps`
   and assigned to the owner. Every dependency pull request, Dependabot's
   included, is approved and merged by the owner; nothing merges by itself.
-  A bot's pull request still open on its branch is left alone (`deps.yml`)
-  or moved to the newer release (`ci-pins.yml`).
+  A bot's pull request still open on its branch is left alone.
 - **`dependabot.yml`** exists only in a repository with npm, uv or Docker
   packages. `ci` has none: Dependabot bumped the generated workflows, not
   `templates/` (ci#12).
-- **Cost.** About 3-5 pull requests a month instead of a weekly run in every
-  repository; a pull request that only changes `.github/dependabot.yml`,
+- **Cost.** One pull request per repository a quarter instead of a weekly
+  run in every repository; a pull request that only changes `.github/dependabot.yml`,
   `.github/release.yml`, `.claude/` or Markdown outside the units plans
   nothing in a Terragrunt repository.
 

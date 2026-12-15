@@ -374,6 +374,7 @@ class Standard(Base):
             f"{I}/policy-assignments/terragrunt.hcl": unit("policy-assignments"),
             f"{I}/mg-corp-platform/sub-a/weu/storage/terragrunt.hcl": unit("key-vault"),
             f"{I}/mg-corp-platform/sub-a/global/notes.txt": "x\n",
+            f"{I}/mg-corp-platform/moves.hcl": "locals {}\n",
             f"{I}/mg-corp-platform/sub-a/neu/rg-x/rg.hcl": "locals {}\n",
             f"{WEB}/key-vault/certificate/terragrunt.hcl": unit("key-vault"),
         }, config={**STANDARD, "rules": {"scope-layout": {}}}), [

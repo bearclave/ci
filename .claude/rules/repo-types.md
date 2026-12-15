@@ -13,11 +13,11 @@ cloud, one per security domain and apply identity:
 
 | Repository | Manages | Providers |
 |---|---|---|
-| `iac-identity` | applications and service principals (with federated credentials, certificates, API permissions), directory and custom roles, groups and their members, enterprise and SAML applications, the Entra policies but Conditional Access | `azuread`, `msgraph` |
-| `iac-conditional-access` | Conditional Access and what it uses: named locations, authentication strengths and contexts | `msgraph` |
-| `iac-intune` | Intune and Defender for Endpoint: compliance, configuration, endpoint security, app protection, apps, update rings | `microsoft365wp`, `msgraph` |
-| `iac-exchange` | Exchange Online and Defender for Office 365 | `exo` |
-| `iac-purview` | sensitivity labels and their policies, DLP, retention, alert policies | `scc` (`bearclave/scc`), `exo` |
+| `iac-identity` | applications and service principals (with federated credentials, certificates, API permissions), directory and custom roles, groups and their members, enterprise and SAML applications, the Entra policies but Conditional Access | `azuread`, `msgraph`, `azurerm` |
+| `iac-conditional-access` | Conditional Access and what it uses: named locations, authentication strengths and contexts | `msgraph`, `azuread` (lookups) |
+| `iac-intune` | Intune and Defender for Endpoint: compliance, configuration, endpoint security, app protection, apps, update rings | `microsoft365wp`, `msgraph`, `azuread` (lookups) |
+| `iac-exchange` | Exchange Online and Defender for Office 365 | `exo`, `azuread` (application access) |
+| `iac-purview` | sensitivity labels and their policies, DLP, retention, alert policies | `scc` (`bearclave/scc`) |
 | `iac-sentinel` | the content of Microsoft Sentinel: data connectors, analytic rules, hunting queries, parsers, watchlists, automation rules, workbooks, playbooks | `azurerm`, `azapi`, `azuread` (lookups) |
 
 Teams, users, guests, licences and the organisation settings are not in
@@ -36,7 +36,7 @@ moves between repositories follows
 | Layout | `root.hcl`, `account.hcl`, `_common/` (`units/`, `deps/`, `templates/`), `infrastructure/`; no `tools/`, no `deploy/`; no `imports.hcl`, `moves.hcl`, `removed.hcl` on `main` after the apply ([code/terragrunt.md](https://github.com/bearclave/governance/blob/main/standards/code/terragrunt.md)) |
 | Collections | the Microsoft cloud repositories: collection units of `definitions/<key>.yaml`, the schema of each in `.github/schemas/`, `.vscode/settings.json` mapping them, one page per collection in `docs/` ([code/terragrunt.md](https://github.com/bearclave/governance/blob/main/standards/code/terragrunt.md#collections)) |
 | Modules | from `terraform-modules` at a tag (`modules_ref` in `account.hcl`), in `_common/units/<module>.hcl`, never a local path |
-| Properties | `touches-production=true`; exact pin of `bearclave/ci` (`@vX.Y.Z`) |
+| Properties | `touches-production=true`; `bearclave/ci` at `@v2` |
 | Docs | README Pipeline table with every trigger and identity; `docs/setup.md` (bootstrap as a procedure with its commands: state, identities, environment); `docs/identities.md` ([identities.md](https://github.com/bearclave/governance/blob/main/standards/identities.md#documented-in-the-repository)); `docs/manual-steps.md` and `docs/out-of-scope.md` in every IaC repository (`Nothing.` when empty); `docs/<collection>.md` per collection |
 | State moves | `.github/state-moves.yaml` while a moved unit waits for its apply |
 
@@ -65,7 +65,7 @@ moves between repositories follows
 | Release | `promote` ([versioning.md](https://github.com/bearclave/governance/blob/main/standards/versioning.md#applications)): fast-forward of `prod`, then, once production is deployed, tag `vX.Y.Z` and release by `bearclave-promote` |
 | Rollback | forward only: a `revert:` pull request into `staging`, then `promote`; `prod` never moves back. A failed production deployment of a good commit: a manual run of `ci` on `prod` (the same build again). Written in the README |
 | Dependencies | `.github/dependabot.yml` for each ecosystem it has, compose images included; none without packages ([templates/dependabot.yml](https://github.com/bearclave/governance/blob/main/standards/templates/dependabot.yml)) |
-| Properties | `touches-production=true`; exact pin of `bearclave/ci` |
+| Properties | `touches-production=true`; `bearclave/ci` at `@v2` |
 | Docs | README: what runs where (staging, production), how to run it locally, how to ship to staging and promote, the smoke test, rollback |
 
 A new kind of application (Azure Functions, a container on another host)
@@ -95,7 +95,7 @@ What differs, by repository:
 
 | Repository | What it is | In addition |
 |---|---|---|
-| `terraform-provider-scc` | the fork of a Go provider (public, group `bearclave-infrastructure`), consumed by `iac-purview` as `bearclave/scc` from the Terraform Registry | README of the upstream plus only the Repository settings section ([documentation.md](https://github.com/bearclave/governance/blob/main/standards/documentation.md#readme-structure)); command in `ci.yml`: `go vet`, `go test`, golangci-lint, generation and docs without a diff; its own `tools/release.sh vX.Y.Z` ([versioning.md](https://github.com/bearclave/governance/blob/main/standards/versioning.md#releasing)) |
+| `terraform-provider-scc` | the fork of a Go provider (public, group `bearclave-infrastructure`), consumed by `iac-purview` as `bearclave/scc` from the Terraform Registry | README in the structure of [documentation.md](https://github.com/bearclave/governance/blob/main/standards/documentation.md#readme-structure), the generated provider pages in `docs/` linked as one folder; command in `ci.yml`: `go vet`, `go test`, golangci-lint, generation and docs without a diff; its own `tools/release.sh vX.Y.Z` ([versioning.md](https://github.com/bearclave/governance/blob/main/standards/versioning.md#releasing)) |
 | `app-nas` | what runs on the home NAS outside Terraform: Vector, acme.sh, the self-hosted runner and the deployment user of `app-home` (group `applications`, runner group `nas`) | the files under `deploy/` and `docs/setup.md`, `deploy.md`, `runner.md`; deployed over SSH by hand, so no `promote`, no `staging` and `prod`: default branch `main` |
 | `dev-*` | test twins in `dev-infrastructure` ([repositories.md](https://github.com/bearclave/governance/blob/main/standards/repositories.md#groups-and-names)): `dev-ci`, `dev-terraform-modules` | a `checks` repository like the others: `tools/sync.py <name>` and `ci.yml` from [ci-checks.yml](https://github.com/bearclave/governance/blob/main/standards/templates/workflows/ci-checks.yml), a README saying what it is a twin of; without them no pull request merges (required checks), which is a `Debt` issue, not an exemption |
 
@@ -104,8 +104,8 @@ What differs, by repository:
 | Item | Rule |
 |---|---|
 | Pipeline | its own `ci.yml`: unit tests, self-tests of the checks, generated workflows up to date (`tools/build.py --check`) |
-| Releases | `vX.Y.Z` and the major tag `vX`, at most weekly ([versioning.md](https://github.com/bearclave/governance/blob/main/standards/versioning.md)) |
-| Tests | an end-to-end test of the release flows (`promote`, `major-tag`, `ci-pins`) against a local bare repository |
+| Releases | `vX.Y.Z` by the job `release` after each merge with a release effect, and the major tag `vX` moved with it ([versioning.md](https://github.com/bearclave/governance/blob/main/standards/versioning.md#releasing)) |
+| Tests | an end-to-end test of the release flows (`promote`, `release`) against a local bare repository |
 | Identities | one bot identity per workflow purpose, each in its own environment |
 | Docs | README per workflow; `docs/identities.md`, the inventory of every identity a workflow uses |
 | Properties | `touches-production=true`: an apply pipeline runs its code |

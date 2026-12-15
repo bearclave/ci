@@ -9,7 +9,7 @@ repositories with `direct-commit=true` (`knowhow`, `office-templates`),
 which the owner writes straight to `main`; agents work there on a branch
 and a pull request as everywhere else.
 
-**Applications** (`app-web-bearclave`, `app-web-matejhrabalek`, `app-home`)
+**Applications** (`app-web-bearclave`, `app-web-matejhrabalek`, `app-web-matejkamila`, `app-home`)
 have the default branch `staging` instead of `main`, and a second branch
 `prod` ([below](#applications-staging-and-prod)). Wherever this standard says
 `main`, an application reads its default branch, `staging`.

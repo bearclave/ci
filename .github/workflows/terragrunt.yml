@@ -94,7 +94,7 @@ on:
       relevant-paths:
         description: Regular expression of the paths whose change needs a plan (grep -E over the changed files)
         type: string
-        default: '^(infrastructure/|tenant/|_common/|\.github/)|^(root|account)\.hcl$'
+        default: '^(infrastructure/|_common/|\.github/)|^(root|account)\.hcl$'
       environment:
         description: Environment of the apply job; its branch policy allows main only
         type: string
@@ -119,7 +119,7 @@ on:
         type: boolean
         default: true
       conventions-config:
-        description: Path of the conventions file (default .github/conventions.yaml, or conventions.yaml where it is still in the root)
+        description: Path of the conventions file (default .github/conventions.yaml)
         type: string
         default: ""
       sentinel-lint:
@@ -127,7 +127,7 @@ on:
         type: boolean
         default: false
       sentinel-config:
-        description: Path of the Sentinel lint config (default .github/sentinel-lint.yaml, or sentinel-lint.yaml where it is still in the root)
+        description: Path of the Sentinel lint config (default .github/sentinel-lint.yaml)
         type: string
         default: ""
       principal-refs:
@@ -257,7 +257,7 @@ jobs:
 
           Prints `relevant=true` or `relevant=false`. A path counts when it matches
           <relevant-regex> (grep -E syntax that Python reads the same way, e.g.
-          '^(tenant/|_common/|\\.github/)|^(root|account)\\.hcl$') and is not one of
+          '^(infrastructure/|_common/|\\.github/)|^(root|account)\\.hcl$') and is not one of
           the paths that never reach a plan:
 
           - anything under .github/ but the workflows, tool-versions.env and
@@ -1533,6 +1533,8 @@ jobs:
 
           SCOPE_CONTEXT = {"mg": "mg.hcl", "sub": "subscription.hcl", "region": "region.hcl", "rg": "rg.hcl"}
           UNIT_FILES = {"terragrunt.hcl", ".terraform.lock.hcl"}
+          # The temporary files of one pull request next to a unit (imports-left and moves-left report them after the apply).
+          TEMP_FILES = {"imports.hcl", "moves.hcl", "removed.hcl"}
 
 
           def rule_scope_layout(repo, params, units, report):
@@ -1582,7 +1584,7 @@ jobs:
                       report.add("scope-layout", d + "/", 1, f"{d}/ has no {context}")
                   may_unit = kind in ("mg", "sub", "rg")
                   holds = " and ".join(x for x in (context, "its own unit" if may_unit else "") if x)
-                  for f in sorted(own - {context} - (UNIT_FILES if may_unit else set())):
+                  for f in sorted(own - {context} - (UNIT_FILES | TEMP_FILES if may_unit else set())):
                       report.add("scope-layout", f"{d}/{f}", 1,
                                  f"{f} does not belong in a {kind} folder: "
                                  + (f"it holds {holds} only" if holds else "it holds folders only"))
@@ -1942,7 +1944,6 @@ jobs:
           __CI_EOF__
           if [ -z "$CONFIG" ]; then
             CONFIG=.github/conventions.yaml
-            [ -f "$CONFIG" ] || CONFIG=conventions.yaml
           fi
           if [ ! -f "$CONFIG" ]; then
             echo "::error::$CONFIG not found"
@@ -2434,7 +2435,6 @@ jobs:
           __CI_EOF__
           if [ -z "$CONFIG" ]; then
             CONFIG=.github/sentinel-lint.yaml
-            [ -f "$CONFIG" ] || CONFIG=sentinel-lint.yaml
           fi
           if [ ! -f "$CONFIG" ]; then
             echo "::error::$CONFIG not found"

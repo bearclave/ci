@@ -44,7 +44,7 @@ else. Templates for each pipeline: [templates/workflows/](https://github.com/bea
 | `promote.yml` | the applications | a commit of `staging` to production as the App `bearclave-promote`: checks its staging run, fast-forwards `prod`, waits for the production run, then tags `vX.Y.Z` and publishes the release |
 | `container.yml` | `app-home` | ESLint, lint and tests in the image; with `environments`: push to `staging` publishes `:staging` and `:sha-<commit>` and deploys staging on the NAS runner, push to `prod` (or a manual run there) deploys that image without a rebuild, the release tag `vX.Y.Z` pushed by `promote.yml` adds `:vX.Y.Z` to it, a smoke test after each deployment; without: push to GHCR from `main` and from a release |
 | conventions, Sentinel lint (fragments) | inside the pipelines above | rule checks driven by the repository's YAML |
-| `release.yml` | versioned repositories, on demand | dry run: the next version and the release notes ([versioning.md](https://github.com/bearclave/governance/blob/main/standards/versioning.md#releasing)) |
+| `release.yml` | `ci`, `terraform-modules`, `office-templates`: the last job on `main` | the next version from the pull request titles; a minor or patch tagged and published as `bearclave-bot` (in `ci` with the move of `v2`), a major left to the owner ([versioning.md](https://github.com/bearclave/governance/blob/main/standards/versioning.md#releasing)) |
 | `housekeeping.yml` | the organisation, weekly | stale branches and pull requests, one issue per repository ([workflow.md](https://github.com/bearclave/governance/blob/main/standards/workflow.md#housekeeping)) |
 
 The workflows of `ci` itself, not called by other repositories:
@@ -52,21 +52,16 @@ The workflows of `ci` itself, not called by other repositories:
 | Workflow | Trigger | Does | Identity (environment) |
 |---|---|---|---|
 | `ci.yml`, `pr-check.yml` | pull request, weekly | tests, self-tests, generated workflows up to date; the `pr` check | `GITHUB_TOKEN` |
-| `deps.yml` | weekly (actions), monthly (tools, providers) | the `deps` pull requests ([toolchain.md](https://github.com/bearclave/governance/blob/main/standards/toolchain.md#dependency-updates)) | `sp-ci-deps` → `bearclave-bot` (`deps`) |
-| `ci-pins.yml` | a published release | the pin bumps in the repositories on `@vX.Y.Z` | `sp-ci-deps` → `bearclave-bot` (`deps`) |
-| `major-tag.yml` | a published release | moves `vX` ([versioning.md](https://github.com/bearclave/governance/blob/main/standards/versioning.md#tags)) | `sp-ci-major-tag` → `bearclave-bot` (`major-tag`) |
+| `deps.yml` | quarterly (2nd of January, April, July, October) | the `deps` pull requests ([toolchain.md](https://github.com/bearclave/governance/blob/main/standards/toolchain.md#dependency-updates)) | `sp-ci-deps` → `bearclave-bot` (`deps`) |
+| `ci.yml` job `release` | push to `main` | the release of `ci` and the move of `v2` (`release.yml`) | `sp-ci-release` → `bearclave-bot` (`release`) |
 | `project-sync.yml` | daily 06:15 UTC | issues and pull requests into the Projects ([projects.md](https://github.com/bearclave/governance/blob/main/standards/projects.md)) | `sp-project-sync` → `bearclave-bot` (`project-sync`) |
 | `housekeeping` | weekly | the housekeeping report for every repository | `bearclave-bot` |
 
-Versions: callers use `@v2`; repositories with `touches-production=true`
-pin the exact release (`@v2.3.1`) and `ci-pins.yml` in `ci` opens the bump
-after each release ([toolchain.md](https://github.com/bearclave/governance/blob/main/standards/toolchain.md#dependency-updates)), so a
-change to an apply pipeline reaches production only through a pull request
-with a plan. `ci-pins.yml` opens a bump only when a workflow the repository
-calls differs between its pin and the release, and never for a tag that is not
-signed and annotated. A release of `ci` fans out to every pinned repository
-with a whole-tree plan, so releases are batched weekly
-([versioning.md](https://github.com/bearclave/governance/blob/main/standards/versioning.md#when-to-release)).
+Versions: every caller uses `@v2`, the production repositories included.
+A change to a shared workflow is reviewed and approved in its `ci` pull
+request; each merge with a release effect is released at once and `v2`
+moves, so no pin is bumped anywhere. A broken release is fixed by the next
+merge in `ci`, which reaches every repository the same way.
 
 A repository in another organisation (a customer's, [customers.md](https://github.com/bearclave/governance/blob/main/standards/customers.md))
 does not call `bearclave/ci` (public, but a customer's code must not depend
@@ -270,6 +265,5 @@ post-apply checks.
 
 1. Change it in `bearclave/ci` (template or script, then `tools/build.py`),
    test it from the pull request's own run.
-2. Merge, release (`v2.x.y`, move `v2`).
-3. Repositories on `@v2` get it at once; pinned repositories get a
-   `bearclave-bot` pull request (`ci-pins.yml`) with a plan.
+2. Merge: the job `release` tags `v2.x.y` and moves `v2`.
+3. Every repository gets it with its next run.

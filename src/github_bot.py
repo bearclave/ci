@@ -1,6 +1,6 @@
 """GitHub API and the sign-in as bearclave-bot, for the workflows of this
-repository that write to other repositories (deps.yml, ci-pins.yml,
-housekeeping.yml, project-sync.yml); promote.yml signs in the same way as
+repository that write to other repositories (deps.yml, housekeeping.yml,
+project-sync.yml) and release.yml; promote.yml signs in the same way as
 the App bearclave-promote, from its own vault.
 
 The job signs in to Azure by OIDC as the identity of its environment

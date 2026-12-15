@@ -89,7 +89,6 @@ select:
         __CI_EOF__
         if [ -z "$CONFIG" ]; then
           CONFIG=.github/conventions.yaml
-          [ -f "$CONFIG" ] || CONFIG=conventions.yaml
         fi
         if [ ! -f "$CONFIG" ]; then
           echo "::error::$CONFIG not found"
@@ -113,7 +112,6 @@ select:
         __CI_EOF__
         if [ -z "$CONFIG" ]; then
           CONFIG=.github/sentinel-lint.yaml
-          [ -f "$CONFIG" ] || CONFIG=sentinel-lint.yaml
         fi
         if [ ! -f "$CONFIG" ]; then
           echo "::error::$CONFIG not found"

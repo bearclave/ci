@@ -7,8 +7,8 @@ look after the whole organisation (dependency bumps, Projects, housekeeping).
 ## How it fits
 
 ```text
-governance ──(sync.py: callers, layout.yaml)──> every repository ──(uses: ...@v2 / @v2.Y.Z)──> ci
-ci ──(bearclave-bot: deps, pins, Projects, housekeeping)──> every repository
+governance ──(sync.py: callers, layout.yaml)──> every repository ──(uses: ...@v2)──> ci
+ci ──(bearclave-bot: deps, releases, Projects, housekeeping)──> every repository
 iac-azure: the identities ci signs in with      iac-github: environments, variables, rulesets
 ```
 
@@ -30,14 +30,14 @@ name, never `secrets: inherit`). The header of each workflow shows its caller.
 | `static-web-app.yml` | `pipeline` | `app-web-*` | site checks (with SEO), ESLint, the site's own checks; with `staging-swa-name` the environment model: a preview per pull request, the build deployed to staging from `staging` and the same build to production from `prod`, noindex outside production, smoke tests ([applications.md](docs/applications.md)); without it the deploy into `environment` when the content changed |
 | `promote.yml` | `promote` | the applications, by a click | a commit of `staging` to production as the App `bearclave-promote`: checks its staging run and build, fast-forwards `prod`, waits for the production run, then tags `vX.Y.Z` and publishes the release ([applications.md](docs/applications.md)) |
 | `container.yml` | `pipeline` | `app-home` | ESLint, lint and tests in the image; with `environments`: `staging` pushes `:staging` and `:sha-<commit>` and deploys staging on the NAS, `prod` deploys that image (no rebuild, also on a manual run), the release tag `vX.Y.Z` pushed by `promote.yml` adds `:vX.Y.Z` to it, smoke test of each deployment; without: push from `main` (`:main`) and from a release (`:vX.Y.Z`) |
-| `release.yml` | `release` | versioned repositories, by hand (no caller yet) | the next `vX.Y.Z` and its notes, and the commands of a signed release; publishes nothing |
+| `release.yml` | `release` | `ci`, `terraform-modules`, `office-templates`: the last job on `main` | the next `vX.Y.Z` from the pull request titles; a minor or patch tagged and published as `bearclave-bot` (`sp-ci-release`, environment `release`), in `ci` with `v2` moved; a major only as commands for the owner ([releasing.md](docs/releasing.md)) |
 
 The workflows of this repository itself:
 
 | Workflow | What |
 |---|---|
 | `ci.yml`, `pr-check.yml` | the workflows above run on this repository from the pull request's branch, with the tests |
-| `deps.yml`, `ci-pins.yml`, `major-tag.yml`, `project-sync.yml`, `housekeeping.yml` | the whole organisation, as `bearclave-bot` ([organisation-workflows.md](docs/organisation-workflows.md)) |
+| `deps.yml`, `project-sync.yml`, `housekeeping.yml` | the whole organisation, as `bearclave-bot` ([organisation-workflows.md](docs/organisation-workflows.md)) |
 
 The organisation rulesets (in `iac-github`) require three checks on `main`:
 **`security / scan`**, **`pr / check`** and **`pipeline / gate`**. Every
@@ -52,8 +52,8 @@ repositories in the 'bearclave' organization".
 ```text
 templates/            the workflows, with @@include markers; _fragments/ shared pieces
 .github/workflows/    generated from templates/ by tools/build.py (do not edit), and
-                      this repository's own: ci, pr-check, deps, ci-pins, major-tag,
-                      project-sync, housekeeping
+                      this repository's own: ci, pr-check, deps, project-sync,
+                      housekeeping
 src/                  the scripts the workflows carry or run; terragrunt/, terraform/;
                       layout.yaml (managed copy from governance), markdownlint.yaml
 tests/                unit tests of src/, mirroring it
@@ -67,7 +67,7 @@ docs/                 identities.md, runners.md, terragrunt.md, applications.md,
 - [docs/terragrunt.md](docs/terragrunt.md) - the Terragrunt pipeline: jobs, identities, verification, comments
 - [docs/applications.md](docs/applications.md) - the applications: staging, previews, promote, production, rollback
 - [docs/checks.md](docs/checks.md) - pr / check, conventions, exceptions, Sentinel, site checks, ESLint
-- [docs/organisation-workflows.md](docs/organisation-workflows.md) - deps, pins, major tag, Projects, housekeeping, bot-gh
+- [docs/organisation-workflows.md](docs/organisation-workflows.md) - deps, releases, Projects, housekeeping, bot-gh
 - [docs/releasing.md](docs/releasing.md) - versions, pins of the tools, releasing and the major tag
 
 **How a script gets into a workflow.** A reusable workflow runs in the
@@ -101,7 +101,8 @@ conventions and Sentinel self-tests.
 Versions, pins and how a release is made:
 [docs/releasing.md](docs/releasing.md).
 
-**Releasing any versioned repository.** The owner runs
+**A major release of a versioned repository** (minor and patch release by
+themselves, [docs/releasing.md](docs/releasing.md)). The owner runs
 `tools/release.sh <repo-path> [vX.Y.Z]` from this clone against a clone of the
 repository, at a terminal (piping the version to the prompt works; without a
 terminal only `--dry-run` runs). It checks first that git, gh and python3
@@ -125,13 +126,13 @@ Sentinel lint over the fixtures in `tests/fixtures/` as its command, and
 | Trigger | What runs | Identity |
 |---|---|---|
 | Pull request into `main` | the above, from the pull request's branch | the workflow token |
-| Monday | `ci.yml` (new gitleaks rules over the history), `deps.yml` actions, `housekeeping.yml` | the workflow token; `sp-ci-deps`, `sp-project-sync` |
+| Push to `main` (a merge) | `ci.yml` job `release`: the release and `v2` | `sp-ci-release` |
+| Monday | `ci.yml` (new gitleaks rules over the history), `housekeeping.yml` | the workflow token; `sp-project-sync` |
 | Daily | `project-sync.yml` | `sp-project-sync` |
-| 2nd of the month | `deps.yml` tools and providers | `sp-ci-deps` |
-| Release published | `major-tag.yml`, `ci-pins.yml` | `sp-ci-major-tag`, `sp-ci-deps` |
+| 2nd of January, April, July, October | `deps.yml` | `sp-ci-deps` |
 
-Nothing is deployed by a merge: the callers pick a change up when `v2` moves
-or their pin is bumped.
+Nothing is deployed by a merge: the callers pick a change up with their next
+run after `v2` moves.
 
 ## Conventions
 

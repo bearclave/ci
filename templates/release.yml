@@ -1,48 +1,8 @@
-# The next release of a versioned repository (bearclave/governance
-# standards/versioning.md): the next vX.Y.Z from the pull request titles merged
-# since the last tag (src/release_version.py), a preview of the notes, and the
-# commands that make the release by hand with a signed tag. It publishes
-# nothing.
-#
-# A release is a tag signed with the owner's key; a workflow cannot sign with
-# it, and the ruleset version-tags-creation lets only an owner create v* tags.
-# So the workflow works out the version and the owner runs the printed
-# commands (as in bearclave/ci, README Releasing). It needs no token and no
-# secret: the repository's own read token is enough.
-#
-# Caller, .github/workflows/release.yml of a versioned repository (the
-# owner runs it by hand before a release; no repository calls it yet):
-#
-#   on:
-#     workflow_dispatch:
-#       inputs:
-#         version:
-#           description: vX.Y.Z instead of the calculated one (empty = calculate)
-#           type: string
-#           default: ""
-#   jobs:
-#     release:
-#       uses: bearclave/ci/.github/workflows/release.yml@v2
-#       permissions:
-#         contents: read
-#       with:
-#         version: ${{ inputs.version }}
-#
-# The same locally, in a checkout of main: python3 src/release_version.py
-# of bearclave/ci.
+# The release of a merge on main (README, release): src/release_version.py, then src/release.py as bearclave-bot.
 name: release
 
 on:
   workflow_call:
-    inputs:
-      version:
-        description: vX.Y.Z instead of the calculated one; empty calculates it
-        type: string
-        default: ""
-    outputs:
-      version:
-        description: The version proposed; empty when no release is needed
-        value: ${{ jobs.version.outputs.version }}
 
 permissions:
   contents: read
@@ -52,25 +12,61 @@ defaults:
     shell: bash
 
 jobs:
-  version:
+  release:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 10
+    environment: release
+    # Two merges in a row release one after the other, each from the tags the other left.
+    concurrency:
+      group: release-${{ github.repository }}
+      cancel-in-progress: false
     permissions:
       contents: read
-    outputs:
-      version: ${{ steps.next.outputs.version }}
+      id-token: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Next version
-        id: next
-        env:
-          VERSION: ${{ inputs.version }}
+      - name: Scripts
         run: |
-          cat >"$RUNNER_TEMP/release_version.py" <<'__CI_EOF__'
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/release"
+          cat >"$RUNNER_TEMP/release/release_version.py" <<'__CI_EOF__'
           @@include src/release_version.py@@
           __CI_EOF__
-          python3 "$RUNNER_TEMP/release_version.py" "$VERSION"
+          cat >"$RUNNER_TEMP/release/github_bot.py" <<'__CI_EOF__'
+          @@include src/github_bot.py@@
+          __CI_EOF__
+          cat >"$RUNNER_TEMP/release/release.py" <<'__CI_EOF__'
+          @@include src/release.py@@
+          __CI_EOF__
+
+      - name: Next version
+        id: next
+        run: python3 "$RUNNER_TEMP/release/release_version.py" ""
+
+      # A rerun after a half-done release finds its tag on this commit and finishes it.
+      - name: Tag of this commit
+        id: tagged
+        run: echo "tag=$(git tag --points-at HEAD --list 'v*.*.*' | sort -V | tail -n 1)" >>"$GITHUB_OUTPUT"
+
+      - name: Sign in to Azure
+        if: steps.next.outputs.bump != 'major' && (steps.next.outputs.version != '' || steps.tagged.outputs.tag != '')
+        env:
+          AZURE_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID_RELEASE }}
+          AZURE_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
+        run: |
+          set -euo pipefail
+          token=$(curl -sSf -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=api://AzureADTokenExchange" | jq -r .value)
+          az login --service-principal --username "$AZURE_CLIENT_ID" --tenant "$AZURE_TENANT_ID" \
+            --federated-token "$token" --allow-no-subscriptions --output none
+
+      - name: Release
+        env:
+          VERSION: ${{ steps.next.outputs.version || steps.tagged.outputs.tag }}
+          BUMP: ${{ steps.next.outputs.bump }}
+        run: python3 "$RUNNER_TEMP/release/release.py"

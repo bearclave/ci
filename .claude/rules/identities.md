@@ -23,8 +23,8 @@ holds the rules both follow.
 
 - a repository gets a pipeline that signs in to Azure, Entra, Microsoft 365
   or a GitHub App key (a new `iac-*` repository gets two: plan and apply);
-- an existing workflow gains a purpose its identity does not have (`deps`
-  and `ci-pins` got `sp-ci-deps` instead of reusing `sp-ci-major-tag`);
+- an existing workflow gains a purpose its identity does not have (the
+  releases got `sp-ci-release` instead of reusing `sp-ci-deps`);
 - one identity would otherwise serve a read-only and a writing job.
 
 Never reused across repositories, never shared between a pull request and an
@@ -36,7 +36,7 @@ apply, never a person's account in a pipeline.
 |---|---|---|---|
 | **plan** | the plan of a pull request and the weekly drift | `pull_request`, schedule on `main` | read everything it plans; write nothing it manages |
 | **apply** | the apply after a merge | the production environment only | write what the repository manages, nothing else |
-| **bot** | workflows that act on GitHub as `bearclave-bot` (`major-tag`, `deps`, `ci-pins`, `project-sync`), or as `bearclave-promote` (`promote` of an application) | its own environment in `ci`; the environment `promote` of the application | read one App key: `bearclave-bot`'s in `kv-githubbot`, `bearclave-promote`'s in `kv-ghpromote` - never both |
+| **bot** | workflows that act on GitHub as `bearclave-bot` (`deps`, `release`, `project-sync`), or as `bearclave-promote` (`promote` of an application) | its own environment in `ci`; the environment `promote` of the application | read one App key: `bearclave-bot`'s in `kv-githubbot`, `bearclave-promote`'s in `kv-ghpromote` - never both |
 | **deploy** | an application's deployment, one identity per environment | the environment `prod`, or `staging` (with `preview`), of the application | deploy its one resource (the staging identity: the staging resource only, and delete its previews) |
 
 An application on the NAS (`app-home`) has no deploy identity: nothing in
@@ -81,7 +81,7 @@ federation is a smaller blast radius.
 |---|---|---|
 | plan | `<prefix>:pull_request` and `<prefix>:ref:refs/heads/main` (the drift runs on a schedule from `main`) | an environment |
 | apply | `<prefix>:environment:<prod environment>` only (`<subject>-prod`, [repo-types.md](https://github.com/bearclave/governance/blob/main/standards/repo-types.md#iac-terragrunt-terragrunt-home)) | `ref:refs/heads/main`, `pull_request` |
-| bot | `<prefix>:environment:<workflow environment>` of `ci` (`major-tag`, `deps`, `project-sync`), `<prefix>:environment:promote` of an application (recommended: a flexible credential that also requires `job_workflow_ref` of a released `ci` `promote.yml`, [`bearclave/ci` docs/applications.md](https://github.com/bearclave/ci/blob/main/docs/applications.md)) | a branch or `pull_request` |
+| bot | `<prefix>:environment:<workflow environment>` of `ci` (`deps`, `project-sync`), `<prefix>:environment:release` of each released repository, `<prefix>:environment:promote` of an application (recommended: a flexible credential that also requires `job_workflow_ref` of a released `ci` `promote.yml`, [`bearclave/ci` docs/applications.md](https://github.com/bearclave/ci/blob/main/docs/applications.md)) | a branch or `pull_request` |
 | deploy | `<prefix>:environment:prod`; the staging identity `<prefix>:environment:staging` and `<prefix>:environment:preview` | a branch or `pull_request` |
 
 - `<prefix>` is the immutable subject with the organisation and repository

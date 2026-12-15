@@ -20,7 +20,7 @@ on:
   workflow_call:
     inputs:
       conventions-config:
-        description: Path of the conventions file (default .github/conventions.yaml, or conventions.yaml where it is still in the root)
+        description: Path of the conventions file (default .github/conventions.yaml)
         type: string
         default: ""
 
