@@ -13,7 +13,9 @@ kv-githubbot. No secret in GitHub, nothing printed.
 - otherwise the annotated tag VERSION on GITHUB_SHA (a commit of main), the
   release with notes generated from the pull requests, and in ci the major
   tag (v2) moved forward to it. A tag that already points at the commit is
-  left alone, so a rerun is a no-op; one that points elsewhere is refused.
+  left alone and what is missing after it is done (release.yml passes the
+  tag of the commit when nothing new calls for a release), so a rerun
+  finishes a half-done release; a tag that points elsewhere is refused.
 
 Usage: release.py              (env GITHUB_REPOSITORY, GITHUB_SHA, VERSION, BUMP)
        release.py --dry-run    read with GH_TOKEN and say what would happen

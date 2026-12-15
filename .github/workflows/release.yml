@@ -453,7 +453,9 @@ jobs:
           - otherwise the annotated tag VERSION on GITHUB_SHA (a commit of main), the
             release with notes generated from the pull requests, and in ci the major
             tag (v2) moved forward to it. A tag that already points at the commit is
-            left alone, so a rerun is a no-op; one that points elsewhere is refused.
+            left alone and what is missing after it is done (release.yml passes the
+            tag of the commit when nothing new calls for a release), so a rerun
+            finishes a half-done release; a tag that points elsewhere is refused.
 
           Usage: release.py              (env GITHUB_REPOSITORY, GITHUB_SHA, VERSION, BUMP)
                  release.py --dry-run    read with GH_TOKEN and say what would happen
@@ -595,8 +597,13 @@ jobs:
         id: next
         run: python3 "$RUNNER_TEMP/release/release_version.py" ""
 
+      # A rerun after a half-done release finds its tag on this commit and finishes it.
+      - name: Tag of this commit
+        id: tagged
+        run: echo "tag=$(git tag --points-at HEAD --list 'v*.*.*' | sort -V | tail -n 1)" >>"$GITHUB_OUTPUT"
+
       - name: Sign in to Azure
-        if: steps.next.outputs.version != '' && steps.next.outputs.bump != 'major'
+        if: steps.next.outputs.bump != 'major' && (steps.next.outputs.version != '' || steps.tagged.outputs.tag != '')
         env:
           AZURE_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID_RELEASE }}
           AZURE_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
@@ -609,6 +616,6 @@ jobs:
 
       - name: Release
         env:
-          VERSION: ${{ steps.next.outputs.version }}
+          VERSION: ${{ steps.next.outputs.version || steps.tagged.outputs.tag }}
           BUMP: ${{ steps.next.outputs.bump }}
         run: python3 "$RUNNER_TEMP/release/release.py"

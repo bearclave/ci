@@ -48,8 +48,13 @@ jobs:
         id: next
         run: python3 "$RUNNER_TEMP/release/release_version.py" ""
 
+      # A rerun after a half-done release finds its tag on this commit and finishes it.
+      - name: Tag of this commit
+        id: tagged
+        run: echo "tag=$(git tag --points-at HEAD --list 'v*.*.*' | sort -V | tail -n 1)" >>"$GITHUB_OUTPUT"
+
       - name: Sign in to Azure
-        if: steps.next.outputs.version != '' && steps.next.outputs.bump != 'major'
+        if: steps.next.outputs.bump != 'major' && (steps.next.outputs.version != '' || steps.tagged.outputs.tag != '')
         env:
           AZURE_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID_RELEASE }}
           AZURE_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
@@ -62,6 +67,6 @@ jobs:
 
       - name: Release
         env:
-          VERSION: ${{ steps.next.outputs.version }}
+          VERSION: ${{ steps.next.outputs.version || steps.tagged.outputs.tag }}
           BUMP: ${{ steps.next.outputs.bump }}
         run: python3 "$RUNNER_TEMP/release/release.py"

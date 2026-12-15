@@ -16,9 +16,10 @@ on:
 permissions:
   contents: read
 
+# A release is never cancelled half-way; a pull request's older run is.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name != 'push' }}
 
 jobs:
   security:
