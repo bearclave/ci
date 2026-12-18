@@ -5,7 +5,7 @@
   id: modules-ref
   run: |
     ref=$(sed -nE 's/^[[:space:]]*modules_ref[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' account.hcl | head -n1)
-    if ! printf '%s' "$ref" | grep -qE '^[A-Za-z0-9._/-]+$'; then
+    if ! [[ $ref =~ ^[A-Za-z0-9._/-]+$ ]]; then
       echo "::error file=account.hcl::no valid modules_ref in account.hcl"
       exit 1
     fi
