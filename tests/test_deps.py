@@ -187,10 +187,16 @@ class PlanRepo(unittest.TestCase):
         def tool(self, name):
             return {"TERRAFORM": [rel("1.17.2", 20), rel("2.0.0", 30)],
                     "TERRAGRUNT": [rel("1.2.2", 10, assets=[
-                        {"name": "terragrunt_linux_amd64", "digest": "sha256:" + "9" * 64}])]}[name]
+                        {"name": "terragrunt_linux_amd64", "digest": "sha256:" + "9" * 64},
+                        {"name": "terragrunt_linux_arm64", "digest": "sha256:" + "8" * 64}])],
+                    "TRIVY": [rel("0.74.0", 30, url="u", assets=[
+                        {"name": "trivy_0.74.0_Linux-ARM64.tar.gz", "digest": "sha256:" + "7" * 64}])],
+                    "TERRAFORM_DOCS": [rel("0.24.0", 90, assets=[
+                        {"name": "terraform-docs-v0.24.0-linux-arm64.tar.gz", "digest": "sha256:" + "6" * 64}]),
+                                       rel("0.25.0", 30)]}[name]
 
-        def sha256(self, name, release):
-            return deps.Upstream.sha256(self, name, release)
+        def sha256(self, name, release, asset="asset"):
+            return deps.Upstream.sha256(self, name, release, asset)
 
         def provider(self, source):
             return {"hashicorp/azurerm": [rel("5.13.0", 8), rel("5.14.0", 2)],
@@ -204,7 +210,8 @@ class PlanRepo(unittest.TestCase):
         changed = plan.changed(originals)
         self.assertEqual(sorted(changed), [".github/tool-versions.env", "root.hcl"])
         self.assertIn("TERRAFORM_VERSION=1.17.2", changed[".github/tool-versions.env"])
-        self.assertIn("TERRAGRUNT_SHA256=" + "9" * 64, changed[".github/tool-versions.env"])
+        self.assertIn("TERRAGRUNT_SHA256=" + "9" * 64 + "\nTERRAGRUNT_SHA256_ARM64=" + "8" * 64 + "\n",
+                      changed[".github/tool-versions.env"])
         self.assertIn('azurerm = "5.13.0"', changed["root.hcl"])
         self.assertIn('msgraph = "0.6.0"', changed["root.hcl"])
         self.assertEqual([m[2] for m in plan.majors], ["2.0.0", "1.0.0"])
@@ -213,6 +220,34 @@ class PlanRepo(unittest.TestCase):
             self.assertIn(f"## {section}\n", body)
         self.assertLessEqual(len(deps.TITLES["tools"]), 72)
         self.assertLessEqual(len(deps.TITLES["actions"]), 72)
+
+    def test_arm64_added_without_a_bump(self):
+        env = ("TRIVY_VERSION=0.74.0\nTRIVY_SHA256=" + "a" * 64 + "\n\n"
+               "TERRAFORM_DOCS_VERSION=0.24.0\nTERRAFORM_DOCS_SHA256=" + "b" * 64 + "\n")
+        plan, originals = deps.plan_repo("terraform-modules", {".github/tool-versions.env": env}.get, "tools",
+                                         self.FakeUp(), NOW)
+        out = plan.changed(originals)[".github/tool-versions.env"]
+        self.assertIn("TRIVY_VERSION=0.74.0\nTRIVY_SHA256=" + "a" * 64 + "\nTRIVY_SHA256_ARM64=" + "7" * 64 + "\n", out)
+        # bump False: the checksum completed, 0.25.0 not proposed.
+        self.assertIn("TERRAFORM_DOCS_VERSION=0.24.0\n", out)
+        self.assertIn("TERRAFORM_DOCS_SHA256_ARM64=" + "6" * 64 + "\n", out)
+        self.assertEqual(len(plan.changes), 2)
+        # Complete already: nothing to do.
+        plan, originals = deps.plan_repo("terraform-modules", {".github/tool-versions.env": out}.get, "tools",
+                                         self.FakeUp(), NOW)
+        self.assertEqual(plan.changed(originals), {})
+
+    def test_set_arm64_yaml(self):
+        text = "    env:\n      GH_VERSION: \"2.1.0\"\n      GH_SHA256: " + "a" * 64 + "\n      YQ_VERSION: x\n"
+        out = deps.set_arm64(text, "GH", "b" * 64)
+        self.assertIn("      GH_SHA256: " + "a" * 64 + "\n      GH_SHA256_ARM64: " + "b" * 64 + "\n      YQ_VERSION", out)
+        self.assertIn("GH_SHA256_ARM64: " + "c" * 64, deps.set_tool(out, "GH", "2.2.0", "d" * 64, "c" * 64))
+
+    def test_set_arm64_replaces(self):
+        text = "X_SHA256=" + "a" * 64 + "\nX_SHA256_ARM64=" + "b" * 64 + "\n"
+        self.assertEqual(deps.set_arm64(text, "X", "c" * 64), "X_SHA256=" + "a" * 64 + "\nX_SHA256_ARM64=" + "c" * 64 + "\n")
+        with self.assertRaises(KeyError):
+            deps.set_arm64("Y_VERSION=1\n", "Y", "c" * 64)
 
     def test_actions_only_in_ci(self):
         plan, originals = deps.plan_repo("iac-x", {}.get, "actions", self.FakeUp(), NOW, lambda: [])
@@ -311,6 +346,29 @@ class PlanTerragrunt(unittest.TestCase):
         self.assertIn('"h1:new="', changed["infrastructure/a/.terraform.lock.hcl"])
         self.assertEqual(changed[".github/schemas/key-vault.schema.json"], '{"new": 1}')
         self.assertIn("v9.0.0", [m[2] for m in plan.majors])
+
+
+class CompleteLocks(unittest.TestCase):
+    class FakeUp:
+        def lock_hashes(self, source, version):
+            return {"azure/azapi": ["h1:arm=", "h1:mac=", "h1:old=", "zh:old"],
+                    "hashicorp/azurerm": ["h1:x=", "h1:y=", "h1:z=", "zh:other"]}[source]
+
+    def test_missing_platform_added_foreign_hashes_kept(self):
+        plan, originals = deps.Plan("iac-x"), {}
+        deps.plan_locks(plan, {"a/.terraform.lock.hcl": LOCK}.get, ["a/.terraform.lock.hcl"], self.FakeUp(), originals)
+        out = plan.changed(originals)["a/.terraform.lock.hcl"]
+        self.assertIn('    "h1:arm=",\n    "h1:mac=",\n    "h1:old=",\n    "zh:old",\n  ]', out)
+        self.assertIn('version     = "2.12.0"\n  constraints = "2.12.0"', out)
+        # azurerm's hashes are not among the Registry's: left alone, with a note.
+        self.assertIn('"h1:aaa="', out)
+        self.assertEqual(len(plan.notes), 1)
+        self.assertEqual(plan.changes, [("azure/azapi (`.terraform.lock.hcl`, 1 units): all platforms",
+                                         "2.12.0", "2.12.0", None)])
+
+    def test_lock_blocks(self):
+        self.assertEqual(deps.lock_blocks(LOCK), [("azure/azapi", "2.12.0", ["h1:old=", "zh:old"]),
+                                                  ("hashicorp/azurerm", "5.4.0", ["h1:aaa=", "zh:bbb"])])
 
 
 if __name__ == "__main__":

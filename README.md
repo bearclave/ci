@@ -63,7 +63,7 @@ docs/                 identities.md, runners.md, terragrunt.md, applications.md,
 ```
 
 - [docs/identities.md](docs/identities.md) - every identity the workflows and Apps use
-- [docs/runners.md](docs/runners.md) - which jobs run on GitHub's runners and which on the NAS, and why
+- [docs/runners.md](docs/runners.md) - which jobs run on GitHub's runners, which on the NAS and which on the Mac mini, and why
 - [docs/terragrunt.md](docs/terragrunt.md) - the Terragrunt pipeline: jobs, identities, verification, comments
 - [docs/applications.md](docs/applications.md) - the applications: staging, previews, promote, production, rollback
 - [docs/checks.md](docs/checks.md) - pr / check, conventions, exceptions, Sentinel, site checks, ESLint

@@ -1,0 +1,12 @@
+# The guard of the apply job (terragrunt-jobs.yml): terraform behind
+# apply-guard.sh, which deletes nothing without an approval (docs/terragrunt.md).
+- name: Apply guard scripts
+  run: |
+    d="$RUNNER_TEMP/ci"
+    cat >"$d/apply-guard.sh" <<'__CI_EOF__'
+    @@include src/terragrunt/apply-guard.sh@@
+    __CI_EOF__
+    cat >"$d/plan-deletes.py" <<'__CI_EOF__'
+    @@include src/terragrunt/plan-deletes.py@@
+    __CI_EOF__
+    chmod +x "$d/apply-guard.sh" "$d/plan-deletes.py"

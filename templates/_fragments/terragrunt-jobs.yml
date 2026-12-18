@@ -10,7 +10,7 @@
 # after a failure and the gate reads `lint`. Outside a pull request the
 # caller's push paths have already decided.
 select:
-  runs-on: ubuntu-24.04
+  @@include templates/_fragments/macmini-runner.yml@@
   timeout-minutes: 15
   permissions:
     contents: read
@@ -23,6 +23,8 @@ select:
     selection: ${{ steps.units.outputs.selection }}
     shards: ${{ steps.shards.outputs.shards }}
   steps:
+    @@include templates/_fragments/self-hosted-cli.yml@@
+
     # A file list that cannot be read plans rather than skips.
     - name: Paths the change touches
       id: diff
@@ -140,7 +142,7 @@ select:
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ env.TOOLS_DIR }}
-        key: tools-${{ runner.os }}-${{ hashFiles('.github/tool-versions.env') }}
+        key: tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.github/tool-versions.env') }}
 
     - name: Install terragrunt
       if: steps.diff.outputs.relevant != 'false'
@@ -251,7 +253,9 @@ select:
     # plan-shards of them, the units dealt out in turn. The whole tree is
     # listed unit by unit for that, the same directories select-units.py
     # counts as units. The deleted units go to the first share. Behind a
-    # VPN there is one share: the network has one peer for the runners.
+    # VPN there is one share: the network has one peer for the runners. On
+    # the Mac mini (where select runs when the shares do) at most two, its
+    # two runners: a share more is the same work waiting in the queue.
     - name: Shares of the plan
       if: steps.diff.outputs.relevant != 'false'
       id: shards
@@ -260,6 +264,9 @@ select:
         MAX_SHARDS: ${{ inputs.vpn-script != '' && 1 || inputs.plan-shards }}
       run: |
         set -euo pipefail
+        if [ "$RUNNER_ENVIRONMENT" = self-hosted ] && [ "$MAX_SHARDS" -gt 2 ]; then
+          MAX_SHARDS=2
+        fi
         if [ "$(jq -r .all <<<"$SELECTION")" = "true" ]; then
           units=$(git ls-files -- '*/terragrunt.hcl' | sed 's|/terragrunt\.hcl$||' |
             grep -vE '(^|/)\.' | jq -R . | jq -sc .)
@@ -287,7 +294,7 @@ select:
 validate:
   needs: select
   if: ${{ !cancelled() && needs.select.result == 'success' && needs.select.outputs.relevant != 'false' }}
-  runs-on: ubuntu-24.04
+  @@include templates/_fragments/macmini-runner.yml@@
   timeout-minutes: 15
   permissions:
     contents: read
@@ -314,17 +321,19 @@ validate:
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ env.TOOLS_DIR }}
-        key: tools-${{ runner.os }}-${{ hashFiles('.github/tool-versions.env') }}
+        key: tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.github/tool-versions.env') }}
 
     - name: Restore provider cache
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ github.workspace }}/.tgproviders
-        key: providers-${{ runner.os }}-${{ hashFiles('account.hcl', '_common/templates/versions*.tf.tmpl') }}
-        restore-keys: providers-${{ runner.os }}-
+        key: providers-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('account.hcl', '_common/templates/versions*.tf.tmpl') }}
+        restore-keys: providers-${{ runner.os }}-${{ runner.arch }}-
 
     - name: Install terragrunt
       run: install-tools.sh terragrunt
+
+    @@include templates/_fragments/self-hosted-tools.yml@@
 
     - name: Sign in to Azure
       if: inputs.validate-sign-in
@@ -415,7 +424,7 @@ validate:
         for u in "${units[@]}"; do
           if printf '%s\n' "${excluded[@]}" | grep -qxF -- "$u"; then continue; fi
           if ! git ls-files --error-unmatch -- "$u/.terraform.lock.hcl" >/dev/null 2>&1; then
-            echo "::$level file=$u/terragrunt.hcl,title=Lock file::$u has no committed .terraform.lock.hcl. Run 'terragrunt run -- providers lock -platform=linux_amd64 -platform=darwin_arm64' in $u and commit the file."
+            echo "::$level file=$u/terragrunt.hcl,title=Lock file::$u has no committed .terraform.lock.hcl. Run 'terragrunt run -- providers lock -platform=linux_amd64 -platform=darwin_arm64 -platform=linux_arm64' in $u and commit the file."
             missing=$((missing + 1))
           fi
         done
@@ -424,7 +433,7 @@ validate:
         if [ -n "$changed" ]; then
           git diff -- '*.terraform.lock.hcl'
           while IFS= read -r f; do
-            echo "::error file=$f,title=Lock file::$f does not match the providers terraform init chose (diff above). Run 'terragrunt run -- providers lock -platform=linux_amd64 -platform=darwin_arm64' in $(dirname "$f") and commit the file."
+            echo "::error file=$f,title=Lock file::$f does not match the providers terraform init chose (diff above). Run 'terragrunt run -- providers lock -platform=linux_amd64 -platform=darwin_arm64 -platform=linux_arm64' in $(dirname "$f") and commit the file."
           done <<<"$changed"
           rc=1
         fi
@@ -442,10 +451,17 @@ plan-shard:
     ${{ !cancelled() && needs.select.result == 'success' && needs.select.outputs.relevant != 'false'
     && needs.select.outputs.shards != '[]' }}
   # The jobs that reach the managed resources (plan shares, apply) run where
-  # those are reachable: a GitHub runner, or the NAS runner on the home
-  # network for iac-home (network-runner, docs/runners.md). The other jobs
-  # stay on GitHub.
-  runs-on: ${{ fromJSON(inputs.network-runner) }}
+  # those are reachable: the NAS runner on the home network for iac-home
+  # (network-runner, docs/runners.md); with the default network-runner the
+  # runner of _fragments/macmini-runner.yml (the Mac mini for the
+  # repositories of RUNNER_MACMINI, else GitHub). The apply does not trust
+  # its verdict on destroys (apply-guard.sh).
+  runs-on: >-
+    ${{ inputs.network-runner == '"ubuntu-24.04"'
+    && (contains(fromJSON(vars.RUNNER_MACMINI || '[]'), github.repository)
+        && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+        && fromJSON('["self-hosted", "macmini"]') || 'ubuntu-24.04')
+    || fromJSON(inputs.network-runner) }}
   timeout-minutes: 20
   strategy:
     fail-fast: false
@@ -493,7 +509,7 @@ plan-shard:
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ env.TOOLS_DIR }}
-        key: tools-${{ runner.os }}-${{ hashFiles('.github/tool-versions.env') }}
+        key: tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.github/tool-versions.env') }}
 
     # Without a shared cache each of the fifty units downloads its own copies
     # of the providers and the runner runs out of both disk and time.
@@ -501,8 +517,8 @@ plan-shard:
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ github.workspace }}/.tgproviders
-        key: providers-${{ runner.os }}-${{ hashFiles('account.hcl', '_common/templates/versions*.tf.tmpl') }}
-        restore-keys: providers-${{ runner.os }}-
+        key: providers-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('account.hcl', '_common/templates/versions*.tf.tmpl') }}
+        restore-keys: providers-${{ runner.os }}-${{ runner.arch }}-
 
     - name: Install terragrunt and trivy
       run: install-tools.sh terragrunt trivy
@@ -644,7 +660,7 @@ plan-shard:
 plan:
   needs: [select, validate, plan-shard]
   if: ${{ !cancelled() && needs.select.result == 'success' && needs.select.outputs.relevant != 'false' }}
-  runs-on: ubuntu-24.04
+  @@include templates/_fragments/macmini-runner.yml@@
   timeout-minutes: 10
   permissions:
     contents: read
@@ -657,6 +673,8 @@ plan:
     planned_at: ${{ steps.planned.outputs.at }}
     selection: ${{ needs.select.outputs.selection }}
   steps:
+    @@include templates/_fragments/self-hosted-cli.yml@@
+
     # Only the scripts this job runs; the rest stay with the plan jobs. A
     # step per large script: actionlint deadlocks on a run script of more
     # than about 64 KB.
@@ -874,6 +892,8 @@ apply:
   permissions:
     contents: read
     id-token: write
+    # base-commit.py: the base of the deleted units, from the runs of main.
+    actions: read
   outputs:
     verification: ${{ steps.verify.outputs.result }}
     started: ${{ steps.window.outputs.epoch }}
@@ -897,6 +917,10 @@ apply:
 
     @@include templates/_fragments/scripts-verify.yml@@
 
+    @@include templates/_fragments/scripts-apply.yml@@
+
+    @@include templates/_fragments/scripts-base.yml@@
+
     - name: Tool versions
       id: versions
       run: grep '^TERRAFORM_VERSION=' .github/tool-versions.env >>"$GITHUB_OUTPUT"
@@ -906,19 +930,10 @@ apply:
         terraform_version: ${{ steps.versions.outputs.TERRAFORM_VERSION }}
         terraform_wrapper: false
 
-    - name: Restore tools
-      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-      with:
-        path: ${{ env.TOOLS_DIR }}
-        key: tools-${{ runner.os }}-${{ hashFiles('.github/tool-versions.env') }}
-
-    - name: Restore provider cache
-      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-      with:
-        path: ${{ github.workspace }}/.tgproviders
-        key: providers-${{ runner.os }}-${{ hashFiles('account.hcl', '_common/templates/versions*.tf.tmpl') }}
-        restore-keys: providers-${{ runner.os }}-
-
+    # No cache here: one saved on main may come from the Mac mini
+    # (docs/runners.md), and what it holds would run with the identity that
+    # writes. Terragrunt is downloaded and checked, the providers come from
+    # the Registry through terragrunt's provider cache of this job.
     - name: Install terragrunt
       run: install-tools.sh terragrunt
 
@@ -943,6 +958,26 @@ apply:
 
     @@include templates/_fragments/vpn-up.yml@@
 
+    # The jobs before this one may have run on the Mac mini (docs/runners.md),
+    # so the apply trusts none of their verdicts on destroys: terragrunt runs
+    # terraform through apply-guard.sh, which saves the plan of every unit and
+    # applies a delete or replace only when the destroy job found the approval
+    # (or a manual run allows destroys, or a schedule renews its unit in a
+    # repository whose plan does not run on the Mac mini: iac-home).
+    - name: Apply guard
+      env:
+        ALLOWED: >-
+          ${{ inputs.allow-destroy || needs.destroy.outputs.approved == 'true'
+          || (github.event_name == 'schedule' && !contains(fromJSON(vars.RUNNER_MACMINI || '[]'), github.repository)) }}
+      run: |
+        set -euo pipefail
+        {
+          echo "TF_REAL=$(command -v terraform)"
+          echo "TG_TF_PATH=$RUNNER_TEMP/ci/apply-guard.sh"
+          echo "DESTROY_ALLOWED=$ALLOWED"
+        } >>"$GITHUB_ENV"
+        echo "Destroys allowed: $ALLOWED"
+
     # A minute of slack: the Activity Log stamps an operation when Azure
     # received it, the runner's clock may differ.
     - name: Start of the apply
@@ -960,6 +995,7 @@ apply:
         TG_PROVIDER_CACHE_DIR: ${{ github.workspace }}/.tgproviders
         TG_SOURCE_MAP: git::https://github.com/${{ env.MODULES_REPO }}=${{ env.MODULES_DIR }}
         SELECTION: ${{ steps.target.outputs.selection }}
+        GH_TOKEN: ${{ github.token }}
       run: |
         set -euo pipefail
         mapfile -t deleted < <(jq -r '.deleted[]' <<<"$SELECTION")
@@ -968,7 +1004,26 @@ apply:
           exit 0
         fi
         mkdir -p "$TG_PROVIDER_CACHE_DIR"
-        git worktree add --detach "$RUNNER_TEMP/base" "$(jq -r .base <<<"$SELECTION")"
+        # The list comes from the select job, which may run on the Mac mini:
+        # its base must be the one GitHub gives here, and each unit gone from
+        # this commit and a unit of that base, an ancestor of it.
+        wf=${GITHUB_WORKFLOW_REF%@*}; wf=${wf##*/}
+        base=$(base-commit.py "$GITHUB_REPOSITORY" "$wf") || base=""
+        if [ -z "$base" ] || [ "$base" != "$(jq -r .base <<<"$SELECTION")" ]; then
+          echo "::error::the base of the deleted units is not the last applied commit of main (${base:-none found}); nothing destroyed"
+          exit 1
+        fi
+        if ! git merge-base --is-ancestor "$base" HEAD; then
+          echo "::error::the base $base of the deleted units is not an ancestor of $GITHUB_SHA"
+          exit 1
+        fi
+        for u in "${deleted[@]}"; do
+          if [ -e "$u/terragrunt.hcl" ] || ! git cat-file -e "$base:$u/terragrunt.hcl" 2>/dev/null; then
+            echo "::error::$u is not a unit deleted since $base"
+            exit 1
+          fi
+        done
+        git worktree add --detach "$RUNNER_TEMP/base" "$base"
         args=()
         for u in "${deleted[@]}"; do args+=(--queue-include-dir "$u"); done
         cd "$RUNNER_TEMP/base"
@@ -1137,12 +1192,14 @@ report:
   if: >-
     always() && github.event_name != 'pull_request'
     && contains(fromJSON('["success", "failure", "cancelled"]'), needs.apply.result)
-  runs-on: ubuntu-24.04
+  @@include templates/_fragments/macmini-runner.yml@@
   timeout-minutes: 5
   permissions:
     contents: read
     pull-requests: write
   steps:
+    @@include templates/_fragments/self-hosted-cli.yml@@
+
     - name: Report scripts
       run: |
         d="$RUNNER_TEMP/ci"

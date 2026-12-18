@@ -1,70 +1,149 @@
 # Runners
 
-Where the jobs of the shared workflows run. GitHub's hosted runners by
-default; one self-hosted runner on the home NAS for the jobs that have to be
-in the home network. The runner itself (image, launcher, GitHub App,
-hardening) is described in
-[`bearclave/app-nas`](https://github.com/bearclave/app-nas/blob/main/docs/runner.md).
+Where the jobs of the shared workflows run. Two self-hosted runners at home
+and GitHub's hosted runners for the rest:
+
+- **the NAS** (`[self-hosted, nas]`, amd64) for the jobs that have to be in
+  the home network;
+- **the Mac mini** (`[self-hosted, macmini]`, arm64, a Linux VM with two
+  runners) for every job that writes nothing, in the repositories of
+  `RUNNER_MACMINI`, so that they do not spend the organisation's Actions
+  minutes;
+- **GitHub** (`ubuntu-24.04`) for everything that writes or deploys, and for
+  the repositories that are not on the list.
+
+The runners themselves (VM, image, launcher, GitHub App, hardening) are
+described in `bearclave/app-nas`:
+[runner.md](https://github.com/bearclave/app-nas/blob/main/docs/runner.md)
+(NAS) and
+[macmini.md](https://github.com/bearclave/app-nas/blob/main/docs/macmini.md)
+(Mac mini).
 
 ## What runs where
 
 | Job | Runner | Why |
 |---|---|---|
-| `terragrunt-home.yml` plan (`plan-shard`) and `apply` of `iac-home` | NAS: `[self-hosted, nas]` (`network-runner`) | the router's REST API is in the home network; without the WireGuard tunnel there is no VPN peer of the runners and no tunnel to come up |
-| `container.yml` `deploy` of `app-home` (staging, prod) | NAS: `[self-hosted, nas]` (`deploy-runner`) | the app runs on the NAS; the job reaches it over SSH on the LAN and smoke-tests it through the router's reverse proxy |
-| Everything else of those repositories: `security`, `pr`, `changes`, `select`, `validate`, the plan and apply comments, `verify`, `build`, `publish`, `retag`, `gate` | GitHub, `ubuntu-24.04` | needs nothing at home; on the NAS it would only take memory and time from the jobs that do |
-| Every other repository (Tier-0, `iac-azure`, `iac-identity`, `iac-github`, the Microsoft cloud, modules, websites, `ci`) | GitHub, `ubuntu-24.04` | no reason to be at home, and a runner group admits only `iac-home`, `app-home` and `app-nas` |
+| `terragrunt-home.yml` plan (`plan-shard`) and `apply` of `iac-home` | NAS (`network-runner`) | the router's REST API is in the home network |
+| `container.yml` `deploy` of `app-home` | NAS (`deploy-runner`) | the app runs on the NAS |
+| `select`, `validate`, `plan-shard`, `plan`, `report` of `terragrunt.yml`; `drift` of `terragrunt-drift.yml`; `terraform` and `conventions` of `terraform-modules.yml`; `scan` of `security.yml` - in a repository of `RUNNER_MACMINI`, every event but a pull request from a fork | Mac mini | the long jobs: most of the minutes, of pull requests and of `main` alike |
+| `apply`, `destroy / approved`, `verify`, the gates, `release`, `pr / check`, `checks.yml`, `static-web-app.yml`, `container.yml` (but the NAS deploy), `promote.yml`, `destroy-review.yml`, the workflows of `ci` itself | GitHub | they write (an identity in an environment, a label, a tag, an issue), decide what may merge, build images with Docker, or run in a public repository |
+| Everything of a repository outside `RUNNER_MACMINI` | GitHub | Tier-0, `iac-home`, the public repositories |
 
-`app-nas` is in the runner group so that a job of its own (a deployment of
-the NAS services) can use the runner later; today its pipeline runs on GitHub.
+## How a job finds its runner
+
+The shared workflow decides; a caller never writes `runs-on`. A job that may
+go to the Mac mini carries
+[`_fragments/macmini-runner.yml`](../templates/_fragments/macmini-runner.yml)
+(`plan-shard` the same condition inline, after `network-runner`):
+
+```text
+the repository (owner/name) is in the organisation variable RUNNER_MACMINI
+and the run is not a pull request from a fork
+  -> ["self-hosted", "macmini"]
+otherwise -> ubuntu-24.04
+```
+
+`RUNNER_MACMINI` comes from `iac-github` (`runner_macmini` in `account.hcl`),
+the same list as the repositories of the runner group `macmini`, so a
+repository is never sent where no runner serves it. On the Mac mini a plan
+has at most two shares, one per runner.
+
+**A Terragrunt repository joins the list only when it is ready for arm64**:
+its `tool-versions.env` has every `NAME_SHA256_ARM64` and its lock files the
+`linux_arm64` hashes, both written by the `deps` pull request
+([below](#what-a-job-on-a-self-hosted-runner-has)). Without them its jobs on
+the Mac mini fail at the tool install or the lock file check.
+
+## What the Mac mini may and may not decide
+
+The Mac mini also runs the owner's AI agent, which controls the VM. So what
+runs there is treated as untrusted by everything that writes:
+
+- **The apply checks destroys itself.** Terraform runs through
+  `apply-guard.sh` in the apply job: every unit's plan is saved and a delete
+  or replace goes through only with the approval the job
+  `destroy / approved` found on GitHub (or `allow-destroy`, or the renewal
+  of a schedule). The plan job's `has_destroys` and the deleted units of
+  `select` no longer decide it ([terragrunt.md](terragrunt.md#apply)).
+- **The apply checks its inputs and restores no cache.** The base of the
+  deleted units is worked out again on GitHub, and each unit must be gone
+  from the commit and a unit of that base. A cache saved on `main` may come
+  from the Mac mini, so the apply downloads terragrunt and the providers
+  itself.
+- **The approval stays on GitHub.** The gates (with the check "Destroys
+  approved after the plan") and `destroy / approved` run on GitHub.
+- **No job with a write identity.** The jobs on the Mac mini sign in, where
+  at all, as the plan identity federated on `pull_request` and `main`; the
+  apply identity is federated on the environment of the apply job alone.
+
+What a compromised Mac mini can still do, and is accepted:
+
+| What | Reach |
+|---|---|
+| Use the plan identities of the listed repositories | read their tenant or subscription; write their own state (Storage Blob Data Contributor, for the lease); in `iac-azure` read the deployment tokens of the static web apps (bearclave/iac-azure#141) |
+| Use the read App of `iac-github` (`bearclave-iac-github-read`) | Organization and Repository Administration **write**: GitHub shows rulesets and merge settings to nothing less. It can change rulesets and repository settings. The largest risk; the drift of `iac-github` runs on the Mac mini too, so the organisation's audit log is what shows such a change |
+| Fake the result of what it runs | a pull request's plan comment, `security / scan`, the module checks; the owner's review of the diff stays the guard, and the plan of `main` decides nothing alone |
+| Fake the report of an apply | the apply comment; the run's own verification is on GitHub |
+
+Never on the Mac mini: Tier-0 (`iac-identity`, `iac-conditional-access`),
+whose plan identity reads the whole directory, and `iac-home`, whose
+configuration reads the router's password. No public repository.
 
 ## The rules
 
-- **One runner group, `nas`**, visible to `iac-home`, `app-home` and `app-nas`
-  only, never to public repositories (`iac-github`, `runner-groups`). The
-  organisation allows self-hosted runners in the same three repositories
-  (`iac-github` `docs/manual-steps.md`). A job of any other repository that
-  asks for `nas` finds no runner, waits in the queue until GitHub gives up
-  on it, and never runs at home.
+- **Two runner groups.** `nas`, visible to `iac-home`, `app-home` and
+  `app-nas`; `macmini`, visible to the repositories of `RUNNER_MACMINI`.
+  Neither admits public repositories (`iac-github`, `runner-groups`). The
+  organisation allows self-hosted runners in exactly the repositories of
+  both groups (`iac-github` `docs/manual-steps.md`).
 - **Ephemeral.** Each runner registers for one job (a just-in-time
-  configuration) in a fresh container and is gone when the job ends: nothing
-  a job leaves behind reaches the next one.
-- **No Docker socket, no secret in the runner.** The job gets a container of
-  the official image `ghcr.io/actions/actions-runner`; the GitHub App key that
-  registers runners stays with the launcher on the NAS.
-- **Only the job that needs home runs there**, named in the shared workflow;
-  a caller in a repository never writes `runs-on`.
-- **Security scans and pull request checks stay on GitHub**: they are cheap
-  there and need nothing at home.
-- **One job at a time.** The NAS has 2 GB of memory: the launcher starts one
-  runner, so jobs queue. `iac-home` never overlaps anyway (its concurrency
-  group); a deployment of `app-home` waits for a running plan.
+  configuration) in a fresh container and is gone when the job ends.
+- **No Docker socket, no secret in the runner.** The key of the GitHub App
+  that registers runners stays on the NAS; the Mac mini gets each
+  configuration for its own group from the NAS over SSH, so it cannot
+  register a runner in `nas`.
+- **One job per runner.** The NAS runs one (1 GB, `TG_PARALLELISM=2`), the
+  Mac mini two (2.5 GB each of its 6 GB VM, `TG_PARALLELISM=3`).
 
-## What a job on the NAS has
+## What a job on a self-hosted runner has
 
 The image brings bash, coreutils, curl, jq, git, unzip, openssh-client,
 python3 (3.12) and sudo, the same Ubuntu 24.04 as `ubuntu-24.04`. What it
-lacks a job installs: the Azure CLI at a pinned version
-(`templates/_fragments/self-hosted-tools.yml`, about a minute), Terraform,
-Terragrunt and trivy as on GitHub (`tool-versions.env` of the caller).
-`actions/cache` and artifacts work as on GitHub.
+lacks a job installs for the machine's architecture, each checked against a
+pinned sha256:
 
-The network position is the NAS's in VLAN trusted: the router's management
-(`management` address list), the LAN and the internet. The router's resolver
-gives the internal names (`mikrotik.bearclave.cz`, `byt.bearclave.cz`).
+| Tool | Where | Pinned in |
+|---|---|---|
+| Azure CLI | [`self-hosted-tools.yml`](../templates/_fragments/self-hosted-tools.yml), from Microsoft's apt repository (about a minute) | the fragment, by hand |
+| gh, yq | [`self-hosted-cli.yml`](../templates/_fragments/self-hosted-cli.yml) | the fragment, by `deps.yml` |
+| Terraform | `setup-terraform` | `tool-versions.env` of the caller |
+| Terragrunt, trivy, tflint, terraform-docs | `install-tools.sh` | `tool-versions.env` of the caller, `NAME_SHA256_ARM64` on arm64, by `deps.yml` |
+| gitleaks, actionlint, zizmor, shellcheck | `security.yml` | `security.yml`, both architectures, by `deps.yml` |
 
-## When the NAS is down
+The lock files carry the `linux_arm64` hashes: terraform checks a provider
+from terragrunt's provider cache against the `h1` hashes only, and
+`deps.yml` completes a lock that lacks them. The cache keys name the
+architecture (`tools-Linux-ARM64-...`). The jobs' network is the internet and
+DNS only: the VM rejects their traffic to private addresses.
 
-- `iac-home`: the caller drops `network-runner` and `vpn-script`, and plan
-  and apply run on GitHub through WireGuard again (peer `ci`, kept for this).
-  A pull request with that change, or a manual run of a branch with it, is
-  the way back; nothing else waits on the NAS.
-- `app-home`: the app is down with the NAS anyway; a deployment waits in the
-  queue until the runner is back, or is cancelled and run again later.
+## When a runner is down
+
+- **The Mac mini** (or the NAS, which issues its configurations): one switch
+  moves every job back to GitHub:
+  `gh variable set RUNNER_MACMINI --org bearclave --visibility all --body '[]'`
+  (by hand, because a pull request of `iac-github` itself would wait for the
+  Mac mini). Queued jobs keep waiting: cancel and push again. When the
+  outage lasts, a pull request in `iac-github` sets the list empty in code
+  too, or its next apply restores it. Back: the list in code again.
+- **The NAS**: `iac-home`'s caller drops `network-runner` and `vpn-script`,
+  and plan and apply run on GitHub through WireGuard again (peer `ci`).
+  `app-home`'s deployments wait until the runner is back.
 
 ## Keeping it current
 
 | What | Where | Who |
 |---|---|---|
-| Runner image (digest) | `app-nas` `deploy/runner/compose.yaml` | Dependabot (`docker-compose`), monthly; the owner deploys it. GitHub stops giving jobs to a runner 63 days after a newer runner release - well inside the monthly bump |
-| Azure CLI | `templates/_fragments/self-hosted-tools.yml` here | by hand, with a tool bump (deps.yml does not read it) |
+| Runner image (digest), both runners | `app-nas` `deploy/runner/compose.yaml`, `deploy/macmini/compose.yaml` | Dependabot, monthly; the owner deploys it |
+| Azure CLI | `templates/_fragments/self-hosted-tools.yml` | by hand |
+| gh, yq, the security tools, the arm64 checksums, `linux_arm64` lock hashes | the fragments and `security.yml` here, `tool-versions.env` and the lock files of the callers | `deps.yml`, quarterly |
+| Which repositories use the Mac mini | `runner_macmini` in `iac-github` | a pull request there |

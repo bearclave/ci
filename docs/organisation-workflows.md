@@ -26,7 +26,7 @@ merges it:
 | Scope | When | What |
 |---|---|---|
 | `actions` | quarterly | the actions pinned in `templates/` and in this repository's own workflows, then `tools/build.py` |
-| `tools` | quarterly | `.github/tool-versions.env` of every repository (version and sha256), the security tools in `templates/security.yml`, the providers pinned in `root.hcl`/`account.hcl` of the Terragrunt repositories with their block in every `.terraform.lock.hcl` (the hashes of `linux_amd64` and `darwin_arm64` from the Registry, each zip checked against its shasum), `modules_ref` to the newest release of `terraform-modules` of the same major with the schema copies in `.github/schemas/`; the lower bounds of the module repositories only in the run summary |
+| `tools` | quarterly | `.github/tool-versions.env` of every repository (version and sha256, and `NAME_SHA256_ARM64` of the tools the Mac mini runner installs, added where it is missing; `TERRAFORM_DOCS` gets only its checksums, a new version changes the README tables), the security tools in `templates/security.yml`, the providers pinned in `root.hcl`/`account.hcl` of the Terragrunt repositories with their block in every `.terraform.lock.hcl` (the hashes of `linux_amd64`, `darwin_arm64` and `linux_arm64` from the Registry, each zip checked against its shasum; a block without the hash of a platform is completed), `modules_ref` to the newest release of `terraform-modules` of the same major with the schema copies in `.github/schemas/`; the lower bounds of the module repositories only in the run summary |
 
 A version is proposed when it is a release at least 7 days old and of the
 same major; a newer major is only listed. A pull request still open on the

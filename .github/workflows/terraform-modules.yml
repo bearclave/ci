@@ -38,7 +38,14 @@ env:
 
 jobs:
   terraform:
-    runs-on: ubuntu-24.04
+    # The runner of a job that writes nothing and signs in, if at all, as the
+    # read-only plan identity (docs/runners.md): the Mac mini for a repository
+    # the organisation variable RUNNER_MACMINI names (a JSON array of
+    # owner/name, from iac-github), any event but a pull request from a fork;
+    # GitHub's ubuntu-24.04 for every other repository and while the variable
+    # is [] or missing. The jobs that write (apply, destroy approval, the gate,
+    # verify) never carry it.
+    runs-on: ${{ contains(fromJSON(vars.RUNNER_MACMINI || '[]'), github.repository) && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted", "macmini"]') || 'ubuntu-24.04' }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -59,7 +66,8 @@ jobs:
           # shellcheck disable=SC2317,SC2329  # install_* are called indirectly by name
           # Install pinned tools into a cacheable directory and put them on PATH. Every
           # download is checked against the sha256 in the calling repository's
-          # tool-versions.env.
+          # tool-versions.env: NAME_SHA256 on x86_64 (GitHub's runners, the NAS),
+          # NAME_SHA256_ARM64 on aarch64 (the Mac mini, docs/runners.md).
           #
           # Usage: install-tools.sh terragrunt trivy tflint terraform-docs
           #
@@ -73,39 +81,61 @@ jobs:
           BIN=${TOOLS_DIR:-$HOME/.cache/iac-tools/bin}
           mkdir -p "$BIN"
 
+          # The asset names of the machine and the checksum variable that goes with them.
+          case "$(uname -m)" in
+            x86_64) arch=amd64 trivy_arch=64bit sum_suffix= ;;
+            aarch64 | arm64) arch=arm64 trivy_arch=ARM64 sum_suffix=_ARM64 ;;
+            *) echo "install-tools.sh: no assets for $(uname -m)" >&2; exit 1 ;;
+          esac
+
+          # sum NAME: the pinned sha256 of NAME's asset for this machine.
+          sum() {
+            local var="${1}_SHA256${sum_suffix}"
+            if [ -z "${!var:-}" ]; then
+              echo "::error::$var is missing in ${TOOL_VERSIONS:-.github/tool-versions.env}: no checksum of $1 for $arch (deps.yml of bearclave/ci adds it)" >&2
+              exit 1
+            fi
+            printf '%s' "${!var}"
+          }
+
           fetch() {
             local url=$1 want=$2 out=$3
             curl -fsSL --retry 3 "$url" -o "$out"
             echo "$want  $out" | sha256sum -c - >/dev/null
           }
 
+          # A cached terragrunt is checked again: the apply runs it, and a cache saved
+          # on main may come from the Mac mini (bearclave/ci docs/runners.md).
           install_terragrunt() {
-            [ -x "$BIN/terragrunt" ] && return 0
-            fetch "https://github.com/gruntwork-io/terragrunt/releases/download/v${TERRAGRUNT_VERSION}/terragrunt_linux_amd64" \
-                  "$TERRAGRUNT_SHA256" "$BIN/terragrunt"
+            local want; want=$(sum TERRAGRUNT)
+            if [ -x "$BIN/terragrunt" ] && echo "$want  $BIN/terragrunt" | sha256sum -c - >/dev/null 2>&1; then
+              return 0
+            fi
+            fetch "https://github.com/gruntwork-io/terragrunt/releases/download/v${TERRAGRUNT_VERSION}/terragrunt_linux_${arch}" \
+                  "$want" "$BIN/terragrunt"
           }
 
           install_trivy() {
             [ -x "$BIN/trivy" ] && return 0
-            local t; t=$(mktemp -d)
-            fetch "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz" \
-                  "$TRIVY_SHA256" "$t/a.tgz"
+            local want t; want=$(sum TRIVY); t=$(mktemp -d)
+            fetch "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/trivy_${TRIVY_VERSION}_Linux-${trivy_arch}.tar.gz" \
+                  "$want" "$t/a.tgz"
             tar -xzf "$t/a.tgz" -C "$t" trivy && mv "$t/trivy" "$BIN/"
           }
 
           install_tflint() {
             [ -x "$BIN/tflint" ] && return 0
-            local t; t=$(mktemp -d)
-            fetch "https://github.com/terraform-linters/tflint/releases/download/v${TFLINT_VERSION}/tflint_linux_amd64.zip" \
-                  "$TFLINT_SHA256" "$t/a.zip"
+            local want t; want=$(sum TFLINT); t=$(mktemp -d)
+            fetch "https://github.com/terraform-linters/tflint/releases/download/v${TFLINT_VERSION}/tflint_linux_${arch}.zip" \
+                  "$want" "$t/a.zip"
             unzip -q "$t/a.zip" -d "$t" tflint && mv "$t/tflint" "$BIN/"
           }
 
           install_terraform_docs() {
             [ -x "$BIN/terraform-docs" ] && return 0
-            local t; t=$(mktemp -d)
-            fetch "https://github.com/terraform-docs/terraform-docs/releases/download/v${TERRAFORM_DOCS_VERSION}/terraform-docs-v${TERRAFORM_DOCS_VERSION}-linux-amd64.tar.gz" \
-                  "$TERRAFORM_DOCS_SHA256" "$t/a.tgz"
+            local want t; want=$(sum TERRAFORM_DOCS); t=$(mktemp -d)
+            fetch "https://github.com/terraform-docs/terraform-docs/releases/download/v${TERRAFORM_DOCS_VERSION}/terraform-docs-v${TERRAFORM_DOCS_VERSION}-linux-${arch}.tar.gz" \
+                  "$want" "$t/a.tgz"
             tar -xzf "$t/a.tgz" -C "$t" terraform-docs && mv "$t/terraform-docs" "$BIN/"
           }
 
@@ -295,7 +325,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ env.TOOLS_DIR }}
-          key: tools-${{ runner.os }}-${{ hashFiles('.github/tool-versions.env') }}
+          key: tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.github/tool-versions.env') }}
 
       # Every module declares only a range, so the resolved provider is the
       # newest one that fits. Keyed on the declarations, not on a lock file -
@@ -304,8 +334,8 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ env.TF_PLUGIN_CACHE_DIR }}
-          key: providers-${{ runner.os }}-${{ hashFiles('**/versions.tf') }}
-          restore-keys: providers-${{ runner.os }}-
+          key: providers-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('**/versions.tf') }}
+          restore-keys: providers-${{ runner.os }}-${{ runner.arch }}-
 
       - name: Install tools
         run: |
@@ -474,9 +504,51 @@ jobs:
           trivy config --exit-code 1 --severity HIGH,CRITICAL --ignorefile "$ignore" .
 
   conventions:
-    runs-on: ubuntu-24.04
+    # The runner of a job that writes nothing and signs in, if at all, as the
+    # read-only plan identity (docs/runners.md): the Mac mini for a repository
+    # the organisation variable RUNNER_MACMINI names (a JSON array of
+    # owner/name, from iac-github), any event but a pull request from a fork;
+    # GitHub's ubuntu-24.04 for every other repository and while the variable
+    # is [] or missing. The jobs that write (apply, destroy approval, the gate,
+    # verify) never carry it.
+    runs-on: ${{ contains(fromJSON(vars.RUNNER_MACMINI || '[]'), github.repository) && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted", "macmini"]') || 'ubuntu-24.04' }}
     timeout-minutes: 5
     steps:
+      # gh and yq on a self-hosted runner (docs/runners.md): the bare image lacks
+      # both, GitHub's runners have them and skip the step. Release assets for the
+      # machine's architecture, checked against the sha256 below; deps.yml bumps
+      # them like the tools of security.yml.
+      - name: gh and yq of the self-hosted runner
+        if: runner.environment == 'self-hosted'
+        env:
+          GH_VERSION: "2.107.0"
+          GH_SHA256: 3ff57ee1d323cf8ccb836f8fa4e59b9490aec0ebf596478e90f2ddd796bbb270
+          GH_SHA256_ARM64: 2aa49071b5cc4665ae6f3af7d513f874fa9a648daf0aa4107f0630444ffbca1f
+          YQ_VERSION: "4.54.3"
+          YQ_SHA256: 129534601871538efe0ba4c5e62a34fb1d5f469bcb975c4fddeb467d82974973
+          YQ_SHA256_ARM64: 89f69310b61b68d1245065a1241d1fc843f7a36cd6103ffd77ad987613bd1b67
+        run: |
+          set -euo pipefail
+          case "$(uname -m)" in
+            x86_64) arch=amd64 gh_sum=$GH_SHA256 yq_sum=$YQ_SHA256 ;;
+            aarch64 | arm64) arch=arm64 gh_sum=$GH_SHA256_ARM64 yq_sum=$YQ_SHA256_ARM64 ;;
+            *) echo "::error::no gh and yq for $(uname -m)"; exit 1 ;;
+          esac
+          bin="$RUNNER_TEMP/cli"
+          t=$(mktemp -d)
+          mkdir -p "$bin"
+          curl -fsSL --retry 3 -o "$t/gh.tgz" \
+            "https://github.com/cli/cli/releases/download/v$GH_VERSION/gh_${GH_VERSION}_linux_$arch.tar.gz"
+          echo "$gh_sum  $t/gh.tgz" | sha256sum -c - >/dev/null
+          tar -xzf "$t/gh.tgz" -C "$t"
+          mv "$t/gh_${GH_VERSION}_linux_$arch/bin/gh" "$bin/gh"
+          curl -fsSL --retry 3 -o "$bin/yq" "https://github.com/mikefarah/yq/releases/download/v$YQ_VERSION/yq_linux_$arch"
+          echo "$yq_sum  $bin/yq" | sha256sum -c - >/dev/null
+          chmod +x "$bin/yq"
+          echo "$bin" >>"$GITHUB_PATH"
+          "$bin/gh" --version | head -1
+          "$bin/yq" --version
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false

@@ -1,0 +1,8 @@
+# The runner of a job that writes nothing and signs in, if at all, as the
+# read-only plan identity (docs/runners.md): the Mac mini for a repository
+# the organisation variable RUNNER_MACMINI names (a JSON array of
+# owner/name, from iac-github), any event but a pull request from a fork;
+# GitHub's ubuntu-24.04 for every other repository and while the variable
+# is [] or missing. The jobs that write (apply, destroy approval, the gate,
+# verify) never carry it.
+runs-on: ${{ contains(fromJSON(vars.RUNNER_MACMINI || '[]'), github.repository) && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted", "macmini"]') || 'ubuntu-24.04' }}

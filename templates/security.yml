@@ -29,17 +29,21 @@ defaults:
 
 jobs:
   scan:
-    runs-on: ubuntu-24.04
+    @@include templates/_fragments/macmini-runner.yml@@
     timeout-minutes: 10
     env:
       GITLEAKS_VERSION: "8.30.1"
       GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+      GITLEAKS_SHA256_ARM64: e4a487ee7ccd7d3a7f7ec08657610aa3606637dab924210b3aee62570fb4b080
       ACTIONLINT_VERSION: "1.7.12"
       ACTIONLINT_SHA256: 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
+      ACTIONLINT_SHA256_ARM64: 325e971b6ba9bfa504672e29be93c24981eeb1c07576d730e9f7c8805afff0c6
       ZIZMOR_VERSION: "1.33.1"
       ZIZMOR_SHA256: 3e6a301c7a820a2501915f5a9de8c0486da82bdec7965f068477538a98743d43
+      ZIZMOR_SHA256_ARM64: aa487c792a7cbbe86e4f8dccd3b66de33b3b51813c090aaa0842d7ea08a3fc35
       SHELLCHECK_VERSION: "0.11.0"
       SHELLCHECK_SHA256: b7af85e41cc99489dcc21d66c6d5f3685138f06d34651e6d34b42ec6d54fe6f6
+      SHELLCHECK_SHA256_ARM64: 68a8133197a50beb8803f8d42f9908d1af1c5540d4bb05fdfca8c1fa47decefc
     steps:
       # gitleaks reads the history, not just the tree.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -56,19 +60,34 @@ jobs:
             curl -fsSL --retry 3 "$1" -o "$3"
             echo "$2  $3" | sha256sum -c - >/dev/null
           }
+          # GitHub's runners and the NAS are x86_64, the Mac mini aarch64
+          # (bearclave/ci docs/runners.md); each asset has its own checksum.
+          case "$(uname -m)" in
+            x86_64)
+              gitleaks=x64 amd64=amd64 rust=x86_64 sc=x86_64
+              s_gitleaks=$GITLEAKS_SHA256 s_actionlint=$ACTIONLINT_SHA256
+              s_zizmor=$ZIZMOR_SHA256 s_shellcheck=$SHELLCHECK_SHA256
+              ;;
+            aarch64 | arm64)
+              gitleaks=arm64 amd64=arm64 rust=aarch64 sc=aarch64
+              s_gitleaks=$GITLEAKS_SHA256_ARM64 s_actionlint=$ACTIONLINT_SHA256_ARM64
+              s_zizmor=$ZIZMOR_SHA256_ARM64 s_shellcheck=$SHELLCHECK_SHA256_ARM64
+              ;;
+            *) echo "::error::no security tools for $(uname -m)"; exit 1 ;;
+          esac
           t=$(mktemp -d)
           gh_dl=https://github.com
-          fetch "$gh_dl/gitleaks/gitleaks/releases/download/v$GITLEAKS_VERSION/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" \
-            "$GITLEAKS_SHA256" "$t/gitleaks.tgz"
+          fetch "$gh_dl/gitleaks/gitleaks/releases/download/v$GITLEAKS_VERSION/gitleaks_${GITLEAKS_VERSION}_linux_$gitleaks.tar.gz" \
+            "$s_gitleaks" "$t/gitleaks.tgz"
           tar -xzf "$t/gitleaks.tgz" -C "$bin" gitleaks
-          fetch "$gh_dl/rhysd/actionlint/releases/download/v$ACTIONLINT_VERSION/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz" \
-            "$ACTIONLINT_SHA256" "$t/actionlint.tgz"
+          fetch "$gh_dl/rhysd/actionlint/releases/download/v$ACTIONLINT_VERSION/actionlint_${ACTIONLINT_VERSION}_linux_$amd64.tar.gz" \
+            "$s_actionlint" "$t/actionlint.tgz"
           tar -xzf "$t/actionlint.tgz" -C "$bin" actionlint
-          fetch "$gh_dl/zizmorcore/zizmor/releases/download/v$ZIZMOR_VERSION/zizmor-x86_64-unknown-linux-gnu.tar.gz" \
-            "$ZIZMOR_SHA256" "$t/zizmor.tgz"
+          fetch "$gh_dl/zizmorcore/zizmor/releases/download/v$ZIZMOR_VERSION/zizmor-$rust-unknown-linux-gnu.tar.gz" \
+            "$s_zizmor" "$t/zizmor.tgz"
           tar -xzf "$t/zizmor.tgz" -C "$bin" zizmor
-          fetch "$gh_dl/koalaman/shellcheck/releases/download/v$SHELLCHECK_VERSION/shellcheck-v$SHELLCHECK_VERSION.linux.x86_64.tar.gz" \
-            "$SHELLCHECK_SHA256" "$t/shellcheck.tgz"
+          fetch "$gh_dl/koalaman/shellcheck/releases/download/v$SHELLCHECK_VERSION/shellcheck-v$SHELLCHECK_VERSION.linux.$sc.tar.gz" \
+            "$s_shellcheck" "$t/shellcheck.tgz"
           tar -xzf "$t/shellcheck.tgz" -C "$t"
           mv "$t/shellcheck-v$SHELLCHECK_VERSION/shellcheck" "$bin/"
           echo "$bin" >>"$GITHUB_PATH"

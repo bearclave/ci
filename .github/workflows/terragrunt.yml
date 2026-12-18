@@ -215,7 +215,14 @@ jobs:
   # after a failure and the gate reads `lint`. Outside a pull request the
   # caller's push paths have already decided.
   select:
-    runs-on: ubuntu-24.04
+    # The runner of a job that writes nothing and signs in, if at all, as the
+    # read-only plan identity (docs/runners.md): the Mac mini for a repository
+    # the organisation variable RUNNER_MACMINI names (a JSON array of
+    # owner/name, from iac-github), any event but a pull request from a fork;
+    # GitHub's ubuntu-24.04 for every other repository and while the variable
+    # is [] or missing. The jobs that write (apply, destroy approval, the gate,
+    # verify) never carry it.
+    runs-on: ${{ contains(fromJSON(vars.RUNNER_MACMINI || '[]'), github.repository) && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted", "macmini"]') || 'ubuntu-24.04' }}
     timeout-minutes: 15
     permissions:
       contents: read
@@ -228,6 +235,41 @@ jobs:
       selection: ${{ steps.units.outputs.selection }}
       shards: ${{ steps.shards.outputs.shards }}
     steps:
+      # gh and yq on a self-hosted runner (docs/runners.md): the bare image lacks
+      # both, GitHub's runners have them and skip the step. Release assets for the
+      # machine's architecture, checked against the sha256 below; deps.yml bumps
+      # them like the tools of security.yml.
+      - name: gh and yq of the self-hosted runner
+        if: runner.environment == 'self-hosted'
+        env:
+          GH_VERSION: "2.107.0"
+          GH_SHA256: 3ff57ee1d323cf8ccb836f8fa4e59b9490aec0ebf596478e90f2ddd796bbb270
+          GH_SHA256_ARM64: 2aa49071b5cc4665ae6f3af7d513f874fa9a648daf0aa4107f0630444ffbca1f
+          YQ_VERSION: "4.54.3"
+          YQ_SHA256: 129534601871538efe0ba4c5e62a34fb1d5f469bcb975c4fddeb467d82974973
+          YQ_SHA256_ARM64: 89f69310b61b68d1245065a1241d1fc843f7a36cd6103ffd77ad987613bd1b67
+        run: |
+          set -euo pipefail
+          case "$(uname -m)" in
+            x86_64) arch=amd64 gh_sum=$GH_SHA256 yq_sum=$YQ_SHA256 ;;
+            aarch64 | arm64) arch=arm64 gh_sum=$GH_SHA256_ARM64 yq_sum=$YQ_SHA256_ARM64 ;;
+            *) echo "::error::no gh and yq for $(uname -m)"; exit 1 ;;
+          esac
+          bin="$RUNNER_TEMP/cli"
+          t=$(mktemp -d)
+          mkdir -p "$bin"
+          curl -fsSL --retry 3 -o "$t/gh.tgz" \
+            "https://github.com/cli/cli/releases/download/v$GH_VERSION/gh_${GH_VERSION}_linux_$arch.tar.gz"
+          echo "$gh_sum  $t/gh.tgz" | sha256sum -c - >/dev/null
+          tar -xzf "$t/gh.tgz" -C "$t"
+          mv "$t/gh_${GH_VERSION}_linux_$arch/bin/gh" "$bin/gh"
+          curl -fsSL --retry 3 -o "$bin/yq" "https://github.com/mikefarah/yq/releases/download/v$YQ_VERSION/yq_linux_$arch"
+          echo "$yq_sum  $bin/yq" | sha256sum -c - >/dev/null
+          chmod +x "$bin/yq"
+          echo "$bin" >>"$GITHUB_PATH"
+          "$bin/gh" --version | head -1
+          "$bin/yq" --version
+
       # A file list that cannot be read plans rather than skips.
       - name: Paths the change touches
         id: diff
@@ -2455,7 +2497,8 @@ jobs:
           # shellcheck disable=SC2317,SC2329  # install_* are called indirectly by name
           # Install pinned tools into a cacheable directory and put them on PATH. Every
           # download is checked against the sha256 in the calling repository's
-          # tool-versions.env.
+          # tool-versions.env: NAME_SHA256 on x86_64 (GitHub's runners, the NAS),
+          # NAME_SHA256_ARM64 on aarch64 (the Mac mini, docs/runners.md).
           #
           # Usage: install-tools.sh terragrunt trivy tflint terraform-docs
           #
@@ -2469,39 +2512,61 @@ jobs:
           BIN=${TOOLS_DIR:-$HOME/.cache/iac-tools/bin}
           mkdir -p "$BIN"
 
+          # The asset names of the machine and the checksum variable that goes with them.
+          case "$(uname -m)" in
+            x86_64) arch=amd64 trivy_arch=64bit sum_suffix= ;;
+            aarch64 | arm64) arch=arm64 trivy_arch=ARM64 sum_suffix=_ARM64 ;;
+            *) echo "install-tools.sh: no assets for $(uname -m)" >&2; exit 1 ;;
+          esac
+
+          # sum NAME: the pinned sha256 of NAME's asset for this machine.
+          sum() {
+            local var="${1}_SHA256${sum_suffix}"
+            if [ -z "${!var:-}" ]; then
+              echo "::error::$var is missing in ${TOOL_VERSIONS:-.github/tool-versions.env}: no checksum of $1 for $arch (deps.yml of bearclave/ci adds it)" >&2
+              exit 1
+            fi
+            printf '%s' "${!var}"
+          }
+
           fetch() {
             local url=$1 want=$2 out=$3
             curl -fsSL --retry 3 "$url" -o "$out"
             echo "$want  $out" | sha256sum -c - >/dev/null
           }
 
+          # A cached terragrunt is checked again: the apply runs it, and a cache saved
+          # on main may come from the Mac mini (bearclave/ci docs/runners.md).
           install_terragrunt() {
-            [ -x "$BIN/terragrunt" ] && return 0
-            fetch "https://github.com/gruntwork-io/terragrunt/releases/download/v${TERRAGRUNT_VERSION}/terragrunt_linux_amd64" \
-                  "$TERRAGRUNT_SHA256" "$BIN/terragrunt"
+            local want; want=$(sum TERRAGRUNT)
+            if [ -x "$BIN/terragrunt" ] && echo "$want  $BIN/terragrunt" | sha256sum -c - >/dev/null 2>&1; then
+              return 0
+            fi
+            fetch "https://github.com/gruntwork-io/terragrunt/releases/download/v${TERRAGRUNT_VERSION}/terragrunt_linux_${arch}" \
+                  "$want" "$BIN/terragrunt"
           }
 
           install_trivy() {
             [ -x "$BIN/trivy" ] && return 0
-            local t; t=$(mktemp -d)
-            fetch "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz" \
-                  "$TRIVY_SHA256" "$t/a.tgz"
+            local want t; want=$(sum TRIVY); t=$(mktemp -d)
+            fetch "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/trivy_${TRIVY_VERSION}_Linux-${trivy_arch}.tar.gz" \
+                  "$want" "$t/a.tgz"
             tar -xzf "$t/a.tgz" -C "$t" trivy && mv "$t/trivy" "$BIN/"
           }
 
           install_tflint() {
             [ -x "$BIN/tflint" ] && return 0
-            local t; t=$(mktemp -d)
-            fetch "https://github.com/terraform-linters/tflint/releases/download/v${TFLINT_VERSION}/tflint_linux_amd64.zip" \
-                  "$TFLINT_SHA256" "$t/a.zip"
+            local want t; want=$(sum TFLINT); t=$(mktemp -d)
+            fetch "https://github.com/terraform-linters/tflint/releases/download/v${TFLINT_VERSION}/tflint_linux_${arch}.zip" \
+                  "$want" "$t/a.zip"
             unzip -q "$t/a.zip" -d "$t" tflint && mv "$t/tflint" "$BIN/"
           }
 
           install_terraform_docs() {
             [ -x "$BIN/terraform-docs" ] && return 0
-            local t; t=$(mktemp -d)
-            fetch "https://github.com/terraform-docs/terraform-docs/releases/download/v${TERRAFORM_DOCS_VERSION}/terraform-docs-v${TERRAFORM_DOCS_VERSION}-linux-amd64.tar.gz" \
-                  "$TERRAFORM_DOCS_SHA256" "$t/a.tgz"
+            local want t; want=$(sum TERRAFORM_DOCS); t=$(mktemp -d)
+            fetch "https://github.com/terraform-docs/terraform-docs/releases/download/v${TERRAFORM_DOCS_VERSION}/terraform-docs-v${TERRAFORM_DOCS_VERSION}-linux-${arch}.tar.gz" \
+                  "$want" "$t/a.tgz"
             tar -xzf "$t/a.tgz" -C "$t" terraform-docs && mv "$t/terraform-docs" "$BIN/"
           }
 
@@ -3072,7 +3137,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ env.TOOLS_DIR }}
-          key: tools-${{ runner.os }}-${{ hashFiles('.github/tool-versions.env') }}
+          key: tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.github/tool-versions.env') }}
 
       - name: Install terragrunt
         if: steps.diff.outputs.relevant != 'false'
@@ -3183,7 +3248,9 @@ jobs:
       # plan-shards of them, the units dealt out in turn. The whole tree is
       # listed unit by unit for that, the same directories select-units.py
       # counts as units. The deleted units go to the first share. Behind a
-      # VPN there is one share: the network has one peer for the runners.
+      # VPN there is one share: the network has one peer for the runners. On
+      # the Mac mini (where select runs when the shares do) at most two, its
+      # two runners: a share more is the same work waiting in the queue.
       - name: Shares of the plan
         if: steps.diff.outputs.relevant != 'false'
         id: shards
@@ -3192,6 +3259,9 @@ jobs:
           MAX_SHARDS: ${{ inputs.vpn-script != '' && 1 || inputs.plan-shards }}
         run: |
           set -euo pipefail
+          if [ "$RUNNER_ENVIRONMENT" = self-hosted ] && [ "$MAX_SHARDS" -gt 2 ]; then
+            MAX_SHARDS=2
+          fi
           if [ "$(jq -r .all <<<"$SELECTION")" = "true" ]; then
             units=$(git ls-files -- '*/terragrunt.hcl' | sed 's|/terragrunt\.hcl$||' |
               grep -vE '(^|/)\.' | jq -R . | jq -sc .)
@@ -3219,7 +3289,14 @@ jobs:
   validate:
     needs: select
     if: ${{ !cancelled() && needs.select.result == 'success' && needs.select.outputs.relevant != 'false' }}
-    runs-on: ubuntu-24.04
+    # The runner of a job that writes nothing and signs in, if at all, as the
+    # read-only plan identity (docs/runners.md): the Mac mini for a repository
+    # the organisation variable RUNNER_MACMINI names (a JSON array of
+    # owner/name, from iac-github), any event but a pull request from a fork;
+    # GitHub's ubuntu-24.04 for every other repository and while the variable
+    # is [] or missing. The jobs that write (apply, destroy approval, the gate,
+    # verify) never carry it.
+    runs-on: ${{ contains(fromJSON(vars.RUNNER_MACMINI || '[]'), github.repository) && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted", "macmini"]') || 'ubuntu-24.04' }}
     timeout-minutes: 15
     permissions:
       contents: read
@@ -3262,7 +3339,8 @@ jobs:
           # shellcheck disable=SC2317,SC2329  # install_* are called indirectly by name
           # Install pinned tools into a cacheable directory and put them on PATH. Every
           # download is checked against the sha256 in the calling repository's
-          # tool-versions.env.
+          # tool-versions.env: NAME_SHA256 on x86_64 (GitHub's runners, the NAS),
+          # NAME_SHA256_ARM64 on aarch64 (the Mac mini, docs/runners.md).
           #
           # Usage: install-tools.sh terragrunt trivy tflint terraform-docs
           #
@@ -3276,39 +3354,61 @@ jobs:
           BIN=${TOOLS_DIR:-$HOME/.cache/iac-tools/bin}
           mkdir -p "$BIN"
 
+          # The asset names of the machine and the checksum variable that goes with them.
+          case "$(uname -m)" in
+            x86_64) arch=amd64 trivy_arch=64bit sum_suffix= ;;
+            aarch64 | arm64) arch=arm64 trivy_arch=ARM64 sum_suffix=_ARM64 ;;
+            *) echo "install-tools.sh: no assets for $(uname -m)" >&2; exit 1 ;;
+          esac
+
+          # sum NAME: the pinned sha256 of NAME's asset for this machine.
+          sum() {
+            local var="${1}_SHA256${sum_suffix}"
+            if [ -z "${!var:-}" ]; then
+              echo "::error::$var is missing in ${TOOL_VERSIONS:-.github/tool-versions.env}: no checksum of $1 for $arch (deps.yml of bearclave/ci adds it)" >&2
+              exit 1
+            fi
+            printf '%s' "${!var}"
+          }
+
           fetch() {
             local url=$1 want=$2 out=$3
             curl -fsSL --retry 3 "$url" -o "$out"
             echo "$want  $out" | sha256sum -c - >/dev/null
           }
 
+          # A cached terragrunt is checked again: the apply runs it, and a cache saved
+          # on main may come from the Mac mini (bearclave/ci docs/runners.md).
           install_terragrunt() {
-            [ -x "$BIN/terragrunt" ] && return 0
-            fetch "https://github.com/gruntwork-io/terragrunt/releases/download/v${TERRAGRUNT_VERSION}/terragrunt_linux_amd64" \
-                  "$TERRAGRUNT_SHA256" "$BIN/terragrunt"
+            local want; want=$(sum TERRAGRUNT)
+            if [ -x "$BIN/terragrunt" ] && echo "$want  $BIN/terragrunt" | sha256sum -c - >/dev/null 2>&1; then
+              return 0
+            fi
+            fetch "https://github.com/gruntwork-io/terragrunt/releases/download/v${TERRAGRUNT_VERSION}/terragrunt_linux_${arch}" \
+                  "$want" "$BIN/terragrunt"
           }
 
           install_trivy() {
             [ -x "$BIN/trivy" ] && return 0
-            local t; t=$(mktemp -d)
-            fetch "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz" \
-                  "$TRIVY_SHA256" "$t/a.tgz"
+            local want t; want=$(sum TRIVY); t=$(mktemp -d)
+            fetch "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/trivy_${TRIVY_VERSION}_Linux-${trivy_arch}.tar.gz" \
+                  "$want" "$t/a.tgz"
             tar -xzf "$t/a.tgz" -C "$t" trivy && mv "$t/trivy" "$BIN/"
           }
 
           install_tflint() {
             [ -x "$BIN/tflint" ] && return 0
-            local t; t=$(mktemp -d)
-            fetch "https://github.com/terraform-linters/tflint/releases/download/v${TFLINT_VERSION}/tflint_linux_amd64.zip" \
-                  "$TFLINT_SHA256" "$t/a.zip"
+            local want t; want=$(sum TFLINT); t=$(mktemp -d)
+            fetch "https://github.com/terraform-linters/tflint/releases/download/v${TFLINT_VERSION}/tflint_linux_${arch}.zip" \
+                  "$want" "$t/a.zip"
             unzip -q "$t/a.zip" -d "$t" tflint && mv "$t/tflint" "$BIN/"
           }
 
           install_terraform_docs() {
             [ -x "$BIN/terraform-docs" ] && return 0
-            local t; t=$(mktemp -d)
-            fetch "https://github.com/terraform-docs/terraform-docs/releases/download/v${TERRAFORM_DOCS_VERSION}/terraform-docs-v${TERRAFORM_DOCS_VERSION}-linux-amd64.tar.gz" \
-                  "$TERRAFORM_DOCS_SHA256" "$t/a.tgz"
+            local want t; want=$(sum TERRAFORM_DOCS); t=$(mktemp -d)
+            fetch "https://github.com/terraform-docs/terraform-docs/releases/download/v${TERRAFORM_DOCS_VERSION}/terraform-docs-v${TERRAFORM_DOCS_VERSION}-linux-${arch}.tar.gz" \
+                  "$want" "$t/a.tgz"
             tar -xzf "$t/a.tgz" -C "$t" terraform-docs && mv "$t/terraform-docs" "$BIN/"
           }
 
@@ -3364,17 +3464,57 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ env.TOOLS_DIR }}
-          key: tools-${{ runner.os }}-${{ hashFiles('.github/tool-versions.env') }}
+          key: tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.github/tool-versions.env') }}
 
       - name: Restore provider cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ github.workspace }}/.tgproviders
-          key: providers-${{ runner.os }}-${{ hashFiles('account.hcl', '_common/templates/versions*.tf.tmpl') }}
-          restore-keys: providers-${{ runner.os }}-
+          key: providers-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('account.hcl', '_common/templates/versions*.tf.tmpl') }}
+          restore-keys: providers-${{ runner.os }}-${{ runner.arch }}-
 
       - name: Install terragrunt
         run: install-tools.sh terragrunt
+
+      # A self-hosted runner (the NAS, amd64, or the Mac mini, arm64:
+      # docs/runners.md) starts every job from the bare image
+      # ghcr.io/actions/actions-runner: bash, curl, jq, git, unzip, openssh-client,
+      # python3 and sudo, no Azure CLI. The job installs it here from Microsoft's
+      # apt repository for the machine's architecture, whose key is checked against
+      # its fingerprint and whose package is pinned. A GitHub-hosted runner has it
+      # in its image and skips the step. A bump of AZURE_CLI_VERSION is a pull
+      # request here, by hand: deps.yml does not read it.
+      - name: Tools of the self-hosted runner
+        if: runner.environment == 'self-hosted'
+        env:
+          AZURE_CLI_VERSION: 2.92.0
+          MICROSOFT_KEY_FINGERPRINT: BC528686B50D79E339D3721CEB3E94ADBE1229CF  # gitleaks:allow (public key fingerprint)
+        run: |
+          set -euo pipefail
+          # The NAS gives a job 1 GB: at most two units plan or apply at once
+          # (terragrunt's default is no limit). A runner with more memory sets
+          # TG_PARALLELISM itself (the Mac mini's launcher: 4).
+          echo "TG_PARALLELISM=${TG_PARALLELISM:-2}" >>"$GITHUB_ENV"
+          if command -v az >/dev/null; then
+            az version --output tsv --query '"azure-cli"'
+            exit 0
+          fi
+          codename=$(. /etc/os-release && echo "$VERSION_CODENAME")
+          arch=$(dpkg --print-architecture)
+          key="$RUNNER_TEMP/microsoft.asc"
+          curl -sSfL https://packages.microsoft.com/keys/microsoft.asc -o "$key"
+          fingerprint=$(gpg --show-keys --with-colons "$key" | awk -F: '$1 == "fpr" {print $10; exit}')
+          if [ "$fingerprint" != "$MICROSOFT_KEY_FINGERPRINT" ]; then
+            echo "::error::the key of packages.microsoft.com has the fingerprint $fingerprint, expected $MICROSOFT_KEY_FINGERPRINT"
+            exit 1
+          fi
+          sudo install -d -m 755 /etc/apt/keyrings
+          gpg --dearmor <"$key" | sudo tee /etc/apt/keyrings/microsoft.gpg >/dev/null
+          echo "deb [arch=$arch signed-by=/etc/apt/keyrings/microsoft.gpg] https://packages.microsoft.com/repos/azure-cli/ $codename main" |
+            sudo tee /etc/apt/sources.list.d/azure-cli.list >/dev/null
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends "azure-cli=$AZURE_CLI_VERSION-1~$codename" >/dev/null
+          az version --output tsv --query '"azure-cli"'
 
       - name: Sign in to Azure
         if: inputs.validate-sign-in
@@ -3465,7 +3605,7 @@ jobs:
           for u in "${units[@]}"; do
             if printf '%s\n' "${excluded[@]}" | grep -qxF -- "$u"; then continue; fi
             if ! git ls-files --error-unmatch -- "$u/.terraform.lock.hcl" >/dev/null 2>&1; then
-              echo "::$level file=$u/terragrunt.hcl,title=Lock file::$u has no committed .terraform.lock.hcl. Run 'terragrunt run -- providers lock -platform=linux_amd64 -platform=darwin_arm64' in $u and commit the file."
+              echo "::$level file=$u/terragrunt.hcl,title=Lock file::$u has no committed .terraform.lock.hcl. Run 'terragrunt run -- providers lock -platform=linux_amd64 -platform=darwin_arm64 -platform=linux_arm64' in $u and commit the file."
               missing=$((missing + 1))
             fi
           done
@@ -3474,7 +3614,7 @@ jobs:
           if [ -n "$changed" ]; then
             git diff -- '*.terraform.lock.hcl'
             while IFS= read -r f; do
-              echo "::error file=$f,title=Lock file::$f does not match the providers terraform init chose (diff above). Run 'terragrunt run -- providers lock -platform=linux_amd64 -platform=darwin_arm64' in $(dirname "$f") and commit the file."
+              echo "::error file=$f,title=Lock file::$f does not match the providers terraform init chose (diff above). Run 'terragrunt run -- providers lock -platform=linux_amd64 -platform=darwin_arm64 -platform=linux_arm64' in $(dirname "$f") and commit the file."
             done <<<"$changed"
             rc=1
           fi
@@ -3492,10 +3632,17 @@ jobs:
       ${{ !cancelled() && needs.select.result == 'success' && needs.select.outputs.relevant != 'false'
       && needs.select.outputs.shards != '[]' }}
     # The jobs that reach the managed resources (plan shares, apply) run where
-    # those are reachable: a GitHub runner, or the NAS runner on the home
-    # network for iac-home (network-runner, docs/runners.md). The other jobs
-    # stay on GitHub.
-    runs-on: ${{ fromJSON(inputs.network-runner) }}
+    # those are reachable: the NAS runner on the home network for iac-home
+    # (network-runner, docs/runners.md); with the default network-runner the
+    # runner of _fragments/macmini-runner.yml (the Mac mini for the
+    # repositories of RUNNER_MACMINI, else GitHub). The apply does not trust
+    # its verdict on destroys (apply-guard.sh).
+    runs-on: >-
+      ${{ inputs.network-runner == '"ubuntu-24.04"'
+      && (contains(fromJSON(vars.RUNNER_MACMINI || '[]'), github.repository)
+          && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+          && fromJSON('["self-hosted", "macmini"]') || 'ubuntu-24.04')
+      || fromJSON(inputs.network-runner) }}
     timeout-minutes: 20
     strategy:
       fail-fast: false
@@ -3555,7 +3702,8 @@ jobs:
           # shellcheck disable=SC2317,SC2329  # install_* are called indirectly by name
           # Install pinned tools into a cacheable directory and put them on PATH. Every
           # download is checked against the sha256 in the calling repository's
-          # tool-versions.env.
+          # tool-versions.env: NAME_SHA256 on x86_64 (GitHub's runners, the NAS),
+          # NAME_SHA256_ARM64 on aarch64 (the Mac mini, docs/runners.md).
           #
           # Usage: install-tools.sh terragrunt trivy tflint terraform-docs
           #
@@ -3569,39 +3717,61 @@ jobs:
           BIN=${TOOLS_DIR:-$HOME/.cache/iac-tools/bin}
           mkdir -p "$BIN"
 
+          # The asset names of the machine and the checksum variable that goes with them.
+          case "$(uname -m)" in
+            x86_64) arch=amd64 trivy_arch=64bit sum_suffix= ;;
+            aarch64 | arm64) arch=arm64 trivy_arch=ARM64 sum_suffix=_ARM64 ;;
+            *) echo "install-tools.sh: no assets for $(uname -m)" >&2; exit 1 ;;
+          esac
+
+          # sum NAME: the pinned sha256 of NAME's asset for this machine.
+          sum() {
+            local var="${1}_SHA256${sum_suffix}"
+            if [ -z "${!var:-}" ]; then
+              echo "::error::$var is missing in ${TOOL_VERSIONS:-.github/tool-versions.env}: no checksum of $1 for $arch (deps.yml of bearclave/ci adds it)" >&2
+              exit 1
+            fi
+            printf '%s' "${!var}"
+          }
+
           fetch() {
             local url=$1 want=$2 out=$3
             curl -fsSL --retry 3 "$url" -o "$out"
             echo "$want  $out" | sha256sum -c - >/dev/null
           }
 
+          # A cached terragrunt is checked again: the apply runs it, and a cache saved
+          # on main may come from the Mac mini (bearclave/ci docs/runners.md).
           install_terragrunt() {
-            [ -x "$BIN/terragrunt" ] && return 0
-            fetch "https://github.com/gruntwork-io/terragrunt/releases/download/v${TERRAGRUNT_VERSION}/terragrunt_linux_amd64" \
-                  "$TERRAGRUNT_SHA256" "$BIN/terragrunt"
+            local want; want=$(sum TERRAGRUNT)
+            if [ -x "$BIN/terragrunt" ] && echo "$want  $BIN/terragrunt" | sha256sum -c - >/dev/null 2>&1; then
+              return 0
+            fi
+            fetch "https://github.com/gruntwork-io/terragrunt/releases/download/v${TERRAGRUNT_VERSION}/terragrunt_linux_${arch}" \
+                  "$want" "$BIN/terragrunt"
           }
 
           install_trivy() {
             [ -x "$BIN/trivy" ] && return 0
-            local t; t=$(mktemp -d)
-            fetch "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz" \
-                  "$TRIVY_SHA256" "$t/a.tgz"
+            local want t; want=$(sum TRIVY); t=$(mktemp -d)
+            fetch "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/trivy_${TRIVY_VERSION}_Linux-${trivy_arch}.tar.gz" \
+                  "$want" "$t/a.tgz"
             tar -xzf "$t/a.tgz" -C "$t" trivy && mv "$t/trivy" "$BIN/"
           }
 
           install_tflint() {
             [ -x "$BIN/tflint" ] && return 0
-            local t; t=$(mktemp -d)
-            fetch "https://github.com/terraform-linters/tflint/releases/download/v${TFLINT_VERSION}/tflint_linux_amd64.zip" \
-                  "$TFLINT_SHA256" "$t/a.zip"
+            local want t; want=$(sum TFLINT); t=$(mktemp -d)
+            fetch "https://github.com/terraform-linters/tflint/releases/download/v${TFLINT_VERSION}/tflint_linux_${arch}.zip" \
+                  "$want" "$t/a.zip"
             unzip -q "$t/a.zip" -d "$t" tflint && mv "$t/tflint" "$BIN/"
           }
 
           install_terraform_docs() {
             [ -x "$BIN/terraform-docs" ] && return 0
-            local t; t=$(mktemp -d)
-            fetch "https://github.com/terraform-docs/terraform-docs/releases/download/v${TERRAFORM_DOCS_VERSION}/terraform-docs-v${TERRAFORM_DOCS_VERSION}-linux-amd64.tar.gz" \
-                  "$TERRAFORM_DOCS_SHA256" "$t/a.tgz"
+            local want t; want=$(sum TERRAFORM_DOCS); t=$(mktemp -d)
+            fetch "https://github.com/terraform-docs/terraform-docs/releases/download/v${TERRAFORM_DOCS_VERSION}/terraform-docs-v${TERRAFORM_DOCS_VERSION}-linux-${arch}.tar.gz" \
+                  "$want" "$t/a.tgz"
             tar -xzf "$t/a.tgz" -C "$t" terraform-docs && mv "$t/terraform-docs" "$BIN/"
           }
 
@@ -5340,7 +5510,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ env.TOOLS_DIR }}
-          key: tools-${{ runner.os }}-${{ hashFiles('.github/tool-versions.env') }}
+          key: tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.github/tool-versions.env') }}
 
       # Without a shared cache each of the fifty units downloads its own copies
       # of the providers and the runner runs out of both disk and time.
@@ -5348,19 +5518,20 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ github.workspace }}/.tgproviders
-          key: providers-${{ runner.os }}-${{ hashFiles('account.hcl', '_common/templates/versions*.tf.tmpl') }}
-          restore-keys: providers-${{ runner.os }}-
+          key: providers-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('account.hcl', '_common/templates/versions*.tf.tmpl') }}
+          restore-keys: providers-${{ runner.os }}-${{ runner.arch }}-
 
       - name: Install terragrunt and trivy
         run: install-tools.sh terragrunt trivy
 
-      # A self-hosted runner (the NAS, docs/runners.md) starts every job from the
-      # bare image ghcr.io/actions/actions-runner: bash, curl, jq, git, unzip,
-      # openssh-client, python3 and sudo, no Azure CLI. The job installs it here
-      # from Microsoft's apt repository, whose key is checked against its
-      # fingerprint and whose package is pinned. A GitHub-hosted runner has it in
-      # its image and skips the step. A bump of AZURE_CLI_VERSION is a pull request
-      # here, by hand: deps.yml does not read it.
+      # A self-hosted runner (the NAS, amd64, or the Mac mini, arm64:
+      # docs/runners.md) starts every job from the bare image
+      # ghcr.io/actions/actions-runner: bash, curl, jq, git, unzip, openssh-client,
+      # python3 and sudo, no Azure CLI. The job installs it here from Microsoft's
+      # apt repository for the machine's architecture, whose key is checked against
+      # its fingerprint and whose package is pinned. A GitHub-hosted runner has it
+      # in its image and skips the step. A bump of AZURE_CLI_VERSION is a pull
+      # request here, by hand: deps.yml does not read it.
       - name: Tools of the self-hosted runner
         if: runner.environment == 'self-hosted'
         env:
@@ -5369,13 +5540,15 @@ jobs:
         run: |
           set -euo pipefail
           # The NAS gives a job 1 GB: at most two units plan or apply at once
-          # (terragrunt's default is no limit).
-          echo "TG_PARALLELISM=2" >>"$GITHUB_ENV"
+          # (terragrunt's default is no limit). A runner with more memory sets
+          # TG_PARALLELISM itself (the Mac mini's launcher: 4).
+          echo "TG_PARALLELISM=${TG_PARALLELISM:-2}" >>"$GITHUB_ENV"
           if command -v az >/dev/null; then
             az version --output tsv --query '"azure-cli"'
             exit 0
           fi
           codename=$(. /etc/os-release && echo "$VERSION_CODENAME")
+          arch=$(dpkg --print-architecture)
           key="$RUNNER_TEMP/microsoft.asc"
           curl -sSfL https://packages.microsoft.com/keys/microsoft.asc -o "$key"
           fingerprint=$(gpg --show-keys --with-colons "$key" | awk -F: '$1 == "fpr" {print $10; exit}')
@@ -5385,7 +5558,7 @@ jobs:
           fi
           sudo install -d -m 755 /etc/apt/keyrings
           gpg --dearmor <"$key" | sudo tee /etc/apt/keyrings/microsoft.gpg >/dev/null
-          echo "deb [arch=amd64 signed-by=/etc/apt/keyrings/microsoft.gpg] https://packages.microsoft.com/repos/azure-cli/ $codename main" |
+          echo "deb [arch=$arch signed-by=/etc/apt/keyrings/microsoft.gpg] https://packages.microsoft.com/repos/azure-cli/ $codename main" |
             sudo tee /etc/apt/sources.list.d/azure-cli.list >/dev/null
           sudo apt-get update -qq
           sudo apt-get install -y -qq --no-install-recommends "azure-cli=$AZURE_CLI_VERSION-1~$codename" >/dev/null
@@ -5583,7 +5756,14 @@ jobs:
   plan:
     needs: [select, validate, plan-shard]
     if: ${{ !cancelled() && needs.select.result == 'success' && needs.select.outputs.relevant != 'false' }}
-    runs-on: ubuntu-24.04
+    # The runner of a job that writes nothing and signs in, if at all, as the
+    # read-only plan identity (docs/runners.md): the Mac mini for a repository
+    # the organisation variable RUNNER_MACMINI names (a JSON array of
+    # owner/name, from iac-github), any event but a pull request from a fork;
+    # GitHub's ubuntu-24.04 for every other repository and while the variable
+    # is [] or missing. The jobs that write (apply, destroy approval, the gate,
+    # verify) never carry it.
+    runs-on: ${{ contains(fromJSON(vars.RUNNER_MACMINI || '[]'), github.repository) && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted", "macmini"]') || 'ubuntu-24.04' }}
     timeout-minutes: 10
     permissions:
       contents: read
@@ -5596,6 +5776,41 @@ jobs:
       planned_at: ${{ steps.planned.outputs.at }}
       selection: ${{ needs.select.outputs.selection }}
     steps:
+      # gh and yq on a self-hosted runner (docs/runners.md): the bare image lacks
+      # both, GitHub's runners have them and skip the step. Release assets for the
+      # machine's architecture, checked against the sha256 below; deps.yml bumps
+      # them like the tools of security.yml.
+      - name: gh and yq of the self-hosted runner
+        if: runner.environment == 'self-hosted'
+        env:
+          GH_VERSION: "2.107.0"
+          GH_SHA256: 3ff57ee1d323cf8ccb836f8fa4e59b9490aec0ebf596478e90f2ddd796bbb270
+          GH_SHA256_ARM64: 2aa49071b5cc4665ae6f3af7d513f874fa9a648daf0aa4107f0630444ffbca1f
+          YQ_VERSION: "4.54.3"
+          YQ_SHA256: 129534601871538efe0ba4c5e62a34fb1d5f469bcb975c4fddeb467d82974973
+          YQ_SHA256_ARM64: 89f69310b61b68d1245065a1241d1fc843f7a36cd6103ffd77ad987613bd1b67
+        run: |
+          set -euo pipefail
+          case "$(uname -m)" in
+            x86_64) arch=amd64 gh_sum=$GH_SHA256 yq_sum=$YQ_SHA256 ;;
+            aarch64 | arm64) arch=arm64 gh_sum=$GH_SHA256_ARM64 yq_sum=$YQ_SHA256_ARM64 ;;
+            *) echo "::error::no gh and yq for $(uname -m)"; exit 1 ;;
+          esac
+          bin="$RUNNER_TEMP/cli"
+          t=$(mktemp -d)
+          mkdir -p "$bin"
+          curl -fsSL --retry 3 -o "$t/gh.tgz" \
+            "https://github.com/cli/cli/releases/download/v$GH_VERSION/gh_${GH_VERSION}_linux_$arch.tar.gz"
+          echo "$gh_sum  $t/gh.tgz" | sha256sum -c - >/dev/null
+          tar -xzf "$t/gh.tgz" -C "$t"
+          mv "$t/gh_${GH_VERSION}_linux_$arch/bin/gh" "$bin/gh"
+          curl -fsSL --retry 3 -o "$bin/yq" "https://github.com/mikefarah/yq/releases/download/v$YQ_VERSION/yq_linux_$arch"
+          echo "$yq_sum  $bin/yq" | sha256sum -c - >/dev/null
+          chmod +x "$bin/yq"
+          echo "$bin" >>"$GITHUB_PATH"
+          "$bin/gh" --version | head -1
+          "$bin/yq" --version
+
       # Only the scripts this job runs; the rest stay with the plan jobs. A
       # step per large script: actionlint deadlocks on a run script of more
       # than about 64 KB.
@@ -7318,6 +7533,8 @@ jobs:
     permissions:
       contents: read
       id-token: write
+      # base-commit.py: the base of the deleted units, from the runs of main.
+      actions: read
     outputs:
       verification: ${{ steps.verify.outputs.result }}
       started: ${{ steps.window.outputs.epoch }}
@@ -7366,7 +7583,8 @@ jobs:
           # shellcheck disable=SC2317,SC2329  # install_* are called indirectly by name
           # Install pinned tools into a cacheable directory and put them on PATH. Every
           # download is checked against the sha256 in the calling repository's
-          # tool-versions.env.
+          # tool-versions.env: NAME_SHA256 on x86_64 (GitHub's runners, the NAS),
+          # NAME_SHA256_ARM64 on aarch64 (the Mac mini, docs/runners.md).
           #
           # Usage: install-tools.sh terragrunt trivy tflint terraform-docs
           #
@@ -7380,39 +7598,61 @@ jobs:
           BIN=${TOOLS_DIR:-$HOME/.cache/iac-tools/bin}
           mkdir -p "$BIN"
 
+          # The asset names of the machine and the checksum variable that goes with them.
+          case "$(uname -m)" in
+            x86_64) arch=amd64 trivy_arch=64bit sum_suffix= ;;
+            aarch64 | arm64) arch=arm64 trivy_arch=ARM64 sum_suffix=_ARM64 ;;
+            *) echo "install-tools.sh: no assets for $(uname -m)" >&2; exit 1 ;;
+          esac
+
+          # sum NAME: the pinned sha256 of NAME's asset for this machine.
+          sum() {
+            local var="${1}_SHA256${sum_suffix}"
+            if [ -z "${!var:-}" ]; then
+              echo "::error::$var is missing in ${TOOL_VERSIONS:-.github/tool-versions.env}: no checksum of $1 for $arch (deps.yml of bearclave/ci adds it)" >&2
+              exit 1
+            fi
+            printf '%s' "${!var}"
+          }
+
           fetch() {
             local url=$1 want=$2 out=$3
             curl -fsSL --retry 3 "$url" -o "$out"
             echo "$want  $out" | sha256sum -c - >/dev/null
           }
 
+          # A cached terragrunt is checked again: the apply runs it, and a cache saved
+          # on main may come from the Mac mini (bearclave/ci docs/runners.md).
           install_terragrunt() {
-            [ -x "$BIN/terragrunt" ] && return 0
-            fetch "https://github.com/gruntwork-io/terragrunt/releases/download/v${TERRAGRUNT_VERSION}/terragrunt_linux_amd64" \
-                  "$TERRAGRUNT_SHA256" "$BIN/terragrunt"
+            local want; want=$(sum TERRAGRUNT)
+            if [ -x "$BIN/terragrunt" ] && echo "$want  $BIN/terragrunt" | sha256sum -c - >/dev/null 2>&1; then
+              return 0
+            fi
+            fetch "https://github.com/gruntwork-io/terragrunt/releases/download/v${TERRAGRUNT_VERSION}/terragrunt_linux_${arch}" \
+                  "$want" "$BIN/terragrunt"
           }
 
           install_trivy() {
             [ -x "$BIN/trivy" ] && return 0
-            local t; t=$(mktemp -d)
-            fetch "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz" \
-                  "$TRIVY_SHA256" "$t/a.tgz"
+            local want t; want=$(sum TRIVY); t=$(mktemp -d)
+            fetch "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/trivy_${TRIVY_VERSION}_Linux-${trivy_arch}.tar.gz" \
+                  "$want" "$t/a.tgz"
             tar -xzf "$t/a.tgz" -C "$t" trivy && mv "$t/trivy" "$BIN/"
           }
 
           install_tflint() {
             [ -x "$BIN/tflint" ] && return 0
-            local t; t=$(mktemp -d)
-            fetch "https://github.com/terraform-linters/tflint/releases/download/v${TFLINT_VERSION}/tflint_linux_amd64.zip" \
-                  "$TFLINT_SHA256" "$t/a.zip"
+            local want t; want=$(sum TFLINT); t=$(mktemp -d)
+            fetch "https://github.com/terraform-linters/tflint/releases/download/v${TFLINT_VERSION}/tflint_linux_${arch}.zip" \
+                  "$want" "$t/a.zip"
             unzip -q "$t/a.zip" -d "$t" tflint && mv "$t/tflint" "$BIN/"
           }
 
           install_terraform_docs() {
             [ -x "$BIN/terraform-docs" ] && return 0
-            local t; t=$(mktemp -d)
-            fetch "https://github.com/terraform-docs/terraform-docs/releases/download/v${TERRAFORM_DOCS_VERSION}/terraform-docs-v${TERRAFORM_DOCS_VERSION}-linux-amd64.tar.gz" \
-                  "$TERRAFORM_DOCS_SHA256" "$t/a.tgz"
+            local want t; want=$(sum TERRAFORM_DOCS); t=$(mktemp -d)
+            fetch "https://github.com/terraform-docs/terraform-docs/releases/download/v${TERRAFORM_DOCS_VERSION}/terraform-docs-v${TERRAFORM_DOCS_VERSION}-linux-${arch}.tar.gz" \
+                  "$want" "$t/a.tgz"
             tar -xzf "$t/a.tgz" -C "$t" terraform-docs && mv "$t/terraform-docs" "$BIN/"
           }
 
@@ -7967,6 +8207,176 @@ jobs:
           __CI_EOF__
           chmod +x "$d/verify-apply.py"
 
+      # The guard of the apply job (terragrunt-jobs.yml): terraform behind
+      # apply-guard.sh, which deletes nothing without an approval (docs/terragrunt.md).
+      - name: Apply guard scripts
+        run: |
+          d="$RUNNER_TEMP/ci"
+          cat >"$d/apply-guard.sh" <<'__CI_EOF__'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          # terraform for terragrunt in the apply job (TG_TF_PATH): apply and destroy through a saved plan that deletes only when DESTROY_ALLOWED=true.
+
+          real=${TF_REAL:?TF_REAL: the path of terraform}
+          cmd=${1:-}
+          case "$cmd" in
+            apply | destroy) shift ;;
+            *) exec "$real" "$@" ;;
+          esac
+
+          plan_args=(-input=false)
+          apply_args=(-input=false)
+          [ "$cmd" = destroy ] && plan_args+=(-destroy)
+          for a in "$@"; do
+            case "$a" in
+              -auto-approve | -auto-approve=* | -input=*) ;;
+              -lock=* | -lock-timeout=* | -parallelism=* | -no-color | -compact-warnings)
+                plan_args+=("$a")
+                apply_args+=("$a")
+                ;;
+              -*) plan_args+=("$a") ;;
+              *)
+                echo "apply-guard: unexpected argument '$a' to terraform $cmd" >&2
+                exit 2
+                ;;
+            esac
+          done
+
+          dir=$(mktemp -d "${TMPDIR:-/tmp}/apply-guard.XXXXXX")
+          trap 'rm -rf "$dir"' EXIT
+          # The plan's own output stays out of the apply log, whose check warnings the
+          # verification reads: only its summary line shows.
+          if ! "$real" plan "${plan_args[@]}" -out="$dir/plan" >"$dir/plan.txt" 2>&1; then
+            cat "$dir/plan.txt" >&2
+            exit 1
+          fi
+          grep -E '^(Plan:|No changes\.)' "$dir/plan.txt" || true
+          "$real" show -json "$dir/plan" >"$dir/plan.json"
+          deletes=$(plan-deletes.py <"$dir/plan.json")
+          if [ -n "$deletes" ] && [ "${DESTROY_ALLOWED:-}" != true ]; then
+            echo "::error title=Destroy not approved::$PWD: the apply would delete or replace $(tr '\n' ' ' <<<"$deletes")- not approved (the destroy job, or a manual run with allow-destroy)." >&2
+            exit 1
+          fi
+          # Not exec: the trap removes the saved plan, which holds every sensitive value.
+          "$real" apply "${apply_args[@]}" "$dir/plan"
+          __CI_EOF__
+          cat >"$d/plan-deletes.py" <<'__CI_EOF__'
+          #!/usr/bin/env python3
+          """Prints the addresses a saved plan deletes or replaces, one per line.
+
+          Reads `terraform show -json <plan>` on stdin. The apply guard
+          (apply-guard.sh) refuses a plan with any of them unless the destroys were
+          approved. Exit 0 with nothing printed: the plan deletes nothing.
+          """
+          import json
+          import sys
+
+
+          def deletes(plan: dict) -> list:
+              """Addresses whose change includes a delete (a destroy or a replace)."""
+              out = []
+              for rc in plan.get("resource_changes") or []:
+                  actions = (rc.get("change") or {}).get("actions") or []
+                  if "delete" in actions:
+                      out.append(rc.get("address", "?"))
+              return out
+
+
+          def main() -> int:
+              try:
+                  plan = json.load(sys.stdin)
+              except json.JSONDecodeError as e:
+                  print(f"plan-deletes: not a JSON plan ({e})", file=sys.stderr)
+                  return 2
+              for address in deletes(plan):
+                  print(address)
+              return 0
+
+
+          if __name__ == "__main__":
+              sys.exit(main())
+          __CI_EOF__
+          chmod +x "$d/apply-guard.sh" "$d/plan-deletes.py"
+
+      # base-commit.py for the apply job (terragrunt-jobs.yml), which works out the
+      # base of the deleted units itself instead of taking select's.
+      - name: Base commit script
+        run: |
+          d="$RUNNER_TEMP/ci"
+          cat >"$d/base-commit.py" <<'__CI_EOF__'
+          #!/usr/bin/env python3
+          """The commit a run on main compares against: the head of the last run whose apply went through.
+
+          Usage: base-commit.py <repository> <workflow file>
+
+          Prints the head commit of the newest run on main (a push or a manual run)
+          that either
+
+          - succeeded as a whole: its apply went through, or there was nothing to
+            apply, or nothing relevant changed; or
+          - failed after its apply succeeded: the job `apply` passed and only the
+            verification (or the report) behind it failed. What it applied is in the
+            state; comparing with the commit before it would select its units again
+            and refuse a move of state that has already happened.
+
+          A run whose apply failed, was held back (destroys without approval) or never
+          started does not count, so the units it left out stay selected. Prints
+          nothing when no such run is found: the whole tree runs then.
+
+          Reads the runs and their jobs through `gh api` (GH_TOKEN, actions: read).
+          """
+          import json
+          import subprocess
+          import sys
+
+          RUNS = 50
+          JOB_LOOKUPS = 20
+
+
+          def gh(path: str):
+              out = subprocess.run(["gh", "api", path], capture_output=True, text=True, check=True).stdout
+              return json.loads(out or "{}")
+
+
+          def applied(jobs: list) -> bool:
+              """The job apply of the run (named `<caller job> / apply` in a reusable workflow) passed."""
+              return any((j.get("name") == "apply" or str(j.get("name", "")).endswith(" / apply"))
+                         and j.get("conclusion") == "success" for j in jobs)
+
+
+          def pick(runs: list, jobs_of) -> str:
+              lookups = 0
+              for run in runs:
+                  if run.get("event") not in ("push", "workflow_dispatch") or run.get("status") != "completed":
+                      continue
+                  if run.get("conclusion") == "success":
+                      return run["head_sha"]
+                  if run.get("conclusion") != "failure" or lookups >= JOB_LOOKUPS:
+                      continue
+                  lookups += 1
+                  if applied(jobs_of(run["id"])):
+                      return run["head_sha"]
+              return ""
+
+
+          def main(repo: str, workflow: str) -> int:
+              runs = gh(f"repos/{repo}/actions/workflows/{workflow}/runs?branch=main&status=completed&per_page={RUNS}")
+              runs = runs.get("workflow_runs") or []
+
+              def jobs_of(run_id):
+                  return gh(f"repos/{repo}/actions/runs/{run_id}/jobs?per_page=100").get("jobs") or []
+
+              print(pick(runs, jobs_of))
+              return 0
+
+
+          if __name__ == "__main__":
+              if len(sys.argv) != 3:
+                  sys.exit(__doc__)
+              sys.exit(main(*sys.argv[1:]))
+          __CI_EOF__
+          chmod +x "$d/base-commit.py"
+
       - name: Tool versions
         id: versions
         run: grep '^TERRAFORM_VERSION=' .github/tool-versions.env >>"$GITHUB_OUTPUT"
@@ -7976,29 +8386,21 @@ jobs:
           terraform_version: ${{ steps.versions.outputs.TERRAFORM_VERSION }}
           terraform_wrapper: false
 
-      - name: Restore tools
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ env.TOOLS_DIR }}
-          key: tools-${{ runner.os }}-${{ hashFiles('.github/tool-versions.env') }}
-
-      - name: Restore provider cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ github.workspace }}/.tgproviders
-          key: providers-${{ runner.os }}-${{ hashFiles('account.hcl', '_common/templates/versions*.tf.tmpl') }}
-          restore-keys: providers-${{ runner.os }}-
-
+      # No cache here: one saved on main may come from the Mac mini
+      # (docs/runners.md), and what it holds would run with the identity that
+      # writes. Terragrunt is downloaded and checked, the providers come from
+      # the Registry through terragrunt's provider cache of this job.
       - name: Install terragrunt
         run: install-tools.sh terragrunt
 
-      # A self-hosted runner (the NAS, docs/runners.md) starts every job from the
-      # bare image ghcr.io/actions/actions-runner: bash, curl, jq, git, unzip,
-      # openssh-client, python3 and sudo, no Azure CLI. The job installs it here
-      # from Microsoft's apt repository, whose key is checked against its
-      # fingerprint and whose package is pinned. A GitHub-hosted runner has it in
-      # its image and skips the step. A bump of AZURE_CLI_VERSION is a pull request
-      # here, by hand: deps.yml does not read it.
+      # A self-hosted runner (the NAS, amd64, or the Mac mini, arm64:
+      # docs/runners.md) starts every job from the bare image
+      # ghcr.io/actions/actions-runner: bash, curl, jq, git, unzip, openssh-client,
+      # python3 and sudo, no Azure CLI. The job installs it here from Microsoft's
+      # apt repository for the machine's architecture, whose key is checked against
+      # its fingerprint and whose package is pinned. A GitHub-hosted runner has it
+      # in its image and skips the step. A bump of AZURE_CLI_VERSION is a pull
+      # request here, by hand: deps.yml does not read it.
       - name: Tools of the self-hosted runner
         if: runner.environment == 'self-hosted'
         env:
@@ -8007,13 +8409,15 @@ jobs:
         run: |
           set -euo pipefail
           # The NAS gives a job 1 GB: at most two units plan or apply at once
-          # (terragrunt's default is no limit).
-          echo "TG_PARALLELISM=2" >>"$GITHUB_ENV"
+          # (terragrunt's default is no limit). A runner with more memory sets
+          # TG_PARALLELISM itself (the Mac mini's launcher: 4).
+          echo "TG_PARALLELISM=${TG_PARALLELISM:-2}" >>"$GITHUB_ENV"
           if command -v az >/dev/null; then
             az version --output tsv --query '"azure-cli"'
             exit 0
           fi
           codename=$(. /etc/os-release && echo "$VERSION_CODENAME")
+          arch=$(dpkg --print-architecture)
           key="$RUNNER_TEMP/microsoft.asc"
           curl -sSfL https://packages.microsoft.com/keys/microsoft.asc -o "$key"
           fingerprint=$(gpg --show-keys --with-colons "$key" | awk -F: '$1 == "fpr" {print $10; exit}')
@@ -8023,7 +8427,7 @@ jobs:
           fi
           sudo install -d -m 755 /etc/apt/keyrings
           gpg --dearmor <"$key" | sudo tee /etc/apt/keyrings/microsoft.gpg >/dev/null
-          echo "deb [arch=amd64 signed-by=/etc/apt/keyrings/microsoft.gpg] https://packages.microsoft.com/repos/azure-cli/ $codename main" |
+          echo "deb [arch=$arch signed-by=/etc/apt/keyrings/microsoft.gpg] https://packages.microsoft.com/repos/azure-cli/ $codename main" |
             sudo tee /etc/apt/sources.list.d/azure-cli.list >/dev/null
           sudo apt-get update -qq
           sudo apt-get install -y -qq --no-install-recommends "azure-cli=$AZURE_CLI_VERSION-1~$codename" >/dev/null
@@ -8100,6 +8504,26 @@ jobs:
           az login --service-principal --username "$ARM_CLIENT_ID" --tenant "$ARM_TENANT_ID" \
             --federated-token "$token" --allow-no-subscriptions --output none
 
+      # The jobs before this one may have run on the Mac mini (docs/runners.md),
+      # so the apply trusts none of their verdicts on destroys: terragrunt runs
+      # terraform through apply-guard.sh, which saves the plan of every unit and
+      # applies a delete or replace only when the destroy job found the approval
+      # (or a manual run allows destroys, or a schedule renews its unit in a
+      # repository whose plan does not run on the Mac mini: iac-home).
+      - name: Apply guard
+        env:
+          ALLOWED: >-
+            ${{ inputs.allow-destroy || needs.destroy.outputs.approved == 'true'
+            || (github.event_name == 'schedule' && !contains(fromJSON(vars.RUNNER_MACMINI || '[]'), github.repository)) }}
+        run: |
+          set -euo pipefail
+          {
+            echo "TF_REAL=$(command -v terraform)"
+            echo "TG_TF_PATH=$RUNNER_TEMP/ci/apply-guard.sh"
+            echo "DESTROY_ALLOWED=$ALLOWED"
+          } >>"$GITHUB_ENV"
+          echo "Destroys allowed: $ALLOWED"
+
       # A minute of slack: the Activity Log stamps an operation when Azure
       # received it, the runner's clock may differ.
       - name: Start of the apply
@@ -8117,6 +8541,7 @@ jobs:
           TG_PROVIDER_CACHE_DIR: ${{ github.workspace }}/.tgproviders
           TG_SOURCE_MAP: git::https://github.com/${{ env.MODULES_REPO }}=${{ env.MODULES_DIR }}
           SELECTION: ${{ steps.target.outputs.selection }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           mapfile -t deleted < <(jq -r '.deleted[]' <<<"$SELECTION")
@@ -8125,7 +8550,26 @@ jobs:
             exit 0
           fi
           mkdir -p "$TG_PROVIDER_CACHE_DIR"
-          git worktree add --detach "$RUNNER_TEMP/base" "$(jq -r .base <<<"$SELECTION")"
+          # The list comes from the select job, which may run on the Mac mini:
+          # its base must be the one GitHub gives here, and each unit gone from
+          # this commit and a unit of that base, an ancestor of it.
+          wf=${GITHUB_WORKFLOW_REF%@*}; wf=${wf##*/}
+          base=$(base-commit.py "$GITHUB_REPOSITORY" "$wf") || base=""
+          if [ -z "$base" ] || [ "$base" != "$(jq -r .base <<<"$SELECTION")" ]; then
+            echo "::error::the base of the deleted units is not the last applied commit of main (${base:-none found}); nothing destroyed"
+            exit 1
+          fi
+          if ! git merge-base --is-ancestor "$base" HEAD; then
+            echo "::error::the base $base of the deleted units is not an ancestor of $GITHUB_SHA"
+            exit 1
+          fi
+          for u in "${deleted[@]}"; do
+            if [ -e "$u/terragrunt.hcl" ] || ! git cat-file -e "$base:$u/terragrunt.hcl" 2>/dev/null; then
+              echo "::error::$u is not a unit deleted since $base"
+              exit 1
+            fi
+          done
+          git worktree add --detach "$RUNNER_TEMP/base" "$base"
           args=()
           for u in "${deleted[@]}"; do args+=(--queue-include-dir "$u"); done
           cd "$RUNNER_TEMP/base"
@@ -8299,12 +8743,54 @@ jobs:
     if: >-
       always() && github.event_name != 'pull_request'
       && contains(fromJSON('["success", "failure", "cancelled"]'), needs.apply.result)
-    runs-on: ubuntu-24.04
+    # The runner of a job that writes nothing and signs in, if at all, as the
+    # read-only plan identity (docs/runners.md): the Mac mini for a repository
+    # the organisation variable RUNNER_MACMINI names (a JSON array of
+    # owner/name, from iac-github), any event but a pull request from a fork;
+    # GitHub's ubuntu-24.04 for every other repository and while the variable
+    # is [] or missing. The jobs that write (apply, destroy approval, the gate,
+    # verify) never carry it.
+    runs-on: ${{ contains(fromJSON(vars.RUNNER_MACMINI || '[]'), github.repository) && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted", "macmini"]') || 'ubuntu-24.04' }}
     timeout-minutes: 5
     permissions:
       contents: read
       pull-requests: write
     steps:
+      # gh and yq on a self-hosted runner (docs/runners.md): the bare image lacks
+      # both, GitHub's runners have them and skip the step. Release assets for the
+      # machine's architecture, checked against the sha256 below; deps.yml bumps
+      # them like the tools of security.yml.
+      - name: gh and yq of the self-hosted runner
+        if: runner.environment == 'self-hosted'
+        env:
+          GH_VERSION: "2.107.0"
+          GH_SHA256: 3ff57ee1d323cf8ccb836f8fa4e59b9490aec0ebf596478e90f2ddd796bbb270
+          GH_SHA256_ARM64: 2aa49071b5cc4665ae6f3af7d513f874fa9a648daf0aa4107f0630444ffbca1f
+          YQ_VERSION: "4.54.3"
+          YQ_SHA256: 129534601871538efe0ba4c5e62a34fb1d5f469bcb975c4fddeb467d82974973
+          YQ_SHA256_ARM64: 89f69310b61b68d1245065a1241d1fc843f7a36cd6103ffd77ad987613bd1b67
+        run: |
+          set -euo pipefail
+          case "$(uname -m)" in
+            x86_64) arch=amd64 gh_sum=$GH_SHA256 yq_sum=$YQ_SHA256 ;;
+            aarch64 | arm64) arch=arm64 gh_sum=$GH_SHA256_ARM64 yq_sum=$YQ_SHA256_ARM64 ;;
+            *) echo "::error::no gh and yq for $(uname -m)"; exit 1 ;;
+          esac
+          bin="$RUNNER_TEMP/cli"
+          t=$(mktemp -d)
+          mkdir -p "$bin"
+          curl -fsSL --retry 3 -o "$t/gh.tgz" \
+            "https://github.com/cli/cli/releases/download/v$GH_VERSION/gh_${GH_VERSION}_linux_$arch.tar.gz"
+          echo "$gh_sum  $t/gh.tgz" | sha256sum -c - >/dev/null
+          tar -xzf "$t/gh.tgz" -C "$t"
+          mv "$t/gh_${GH_VERSION}_linux_$arch/bin/gh" "$bin/gh"
+          curl -fsSL --retry 3 -o "$bin/yq" "https://github.com/mikefarah/yq/releases/download/v$YQ_VERSION/yq_linux_$arch"
+          echo "$yq_sum  $bin/yq" | sha256sum -c - >/dev/null
+          chmod +x "$bin/yq"
+          echo "$bin" >>"$GITHUB_PATH"
+          "$bin/gh" --version | head -1
+          "$bin/yq" --version
+
       - name: Report scripts
         run: |
           d="$RUNNER_TEMP/ci"
