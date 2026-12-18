@@ -483,6 +483,8 @@ plan-shard:
     # on main, the one the apply is decided from, still locks.
     TF_CLI_ARGS_plan: ${{ github.event_name == 'pull_request' && '-lock=false' || '' }}
   steps:
+    @@include templates/_fragments/self-hosted-cli.yml@@
+
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         fetch-depth: 0
