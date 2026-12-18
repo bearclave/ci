@@ -71,6 +71,17 @@ identity that writes. So only jobs that write nothing go there:
 - **Not `iac-home`**: its configuration reads the router's password while it
   is parsed, so its `validate` signs in, and the password writes the router.
   It keeps the NAS for plan and apply and GitHub for the rest.
+- **Not `iac-azure`**: its plan identity reads the deployment tokens of the
+  static web apps (azurerm reads them on every refresh), and a token
+  deploys a website.
+- **Not `iac-github`**: its plan signs in as the App
+  `bearclave-iac-github-read`, which holds Organization and Repository
+  Administration write (GitHub shows rulesets and merge settings to nothing
+  less).
+- What every plan identity still holds is Storage Blob Data Contributor on
+  its own state container (the lease of a lock): a pull request job could
+  change that repository's state. The plan of `main`, on GitHub, shows what
+  the apply would do with it.
 - **No public repository**, ever: the runner group admits private
   repositories only, the workflow checks `repository.private`, and the
   variable lists none.
