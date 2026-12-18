@@ -43,7 +43,14 @@ otherwise -> ubuntu-24.04
 `RUNNER_MACMINI` is set in `iac-github` from the same list as the
 repositories of the runner group `macmini`, so a repository that is not in
 the group is never sent there (its job would wait in the queue for a
-runner that never comes).
+runner that never comes). A pull request from a fork never goes there
+(forks of private repositories are off anyway).
+
+**A repository joins the list only when it is ready for arm64**: its
+`tool-versions.env` has every `NAME_SHA256_ARM64` and its lock files the
+`linux_arm64` hashes, both written by the `deps` pull request
+([below](#what-a-job-on-a-self-hosted-runner-has)). Without them its jobs on
+the Mac mini fail at the tool install or the lock file check.
 
 ## Why only pull requests, and which repositories
 

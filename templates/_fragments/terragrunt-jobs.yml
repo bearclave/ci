@@ -452,6 +452,7 @@ plan-shard:
   runs-on: >-
     ${{ inputs.network-runner == '"ubuntu-24.04"'
     && (github.event_name == 'pull_request' && github.event.repository.private
+        && github.event.pull_request.head.repo.full_name == github.repository
         && contains(fromJSON(vars.RUNNER_MACMINI || '[]'), github.event.repository.name)
         && fromJSON('["self-hosted", "macmini"]') || 'ubuntu-24.04')
     || fromJSON(inputs.network-runner) }}
