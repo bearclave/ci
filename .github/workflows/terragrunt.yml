@@ -3313,7 +3313,7 @@ jobs:
         id: modules-ref
         run: |
           ref=$(sed -nE 's/^[[:space:]]*modules_ref[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' account.hcl | head -n1)
-          if ! printf '%s' "$ref" | grep -qE '^[A-Za-z0-9._/-]+$'; then
+          if ! [[ $ref =~ ^[A-Za-z0-9._/-]+$ ]]; then
             echo "::error file=account.hcl::no valid modules_ref in account.hcl"
             exit 1
           fi
@@ -3603,7 +3603,7 @@ jobs:
           # yet) is never initialised and has no lock to hold.
           mapfile -t excluded < <(jq -r '.excluded[]?' <<<"$SELECTION")
           for u in "${units[@]}"; do
-            if printf '%s\n' "${excluded[@]}" | grep -qxF -- "$u"; then continue; fi
+            if grep -qxF -- "$u" < <(printf '%s\n' "${excluded[@]}"); then continue; fi
             if ! git ls-files --error-unmatch -- "$u/.terraform.lock.hcl" >/dev/null 2>&1; then
               echo "::$level file=$u/terragrunt.hcl,title=Lock file::$u has no committed .terraform.lock.hcl. Run 'terragrunt run -- providers lock -platform=linux_amd64 -platform=darwin_arm64 -platform=linux_arm64' in $u and commit the file."
               missing=$((missing + 1))
@@ -3676,7 +3676,7 @@ jobs:
         id: modules-ref
         run: |
           ref=$(sed -nE 's/^[[:space:]]*modules_ref[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' account.hcl | head -n1)
-          if ! printf '%s' "$ref" | grep -qE '^[A-Za-z0-9._/-]+$'; then
+          if ! [[ $ref =~ ^[A-Za-z0-9._/-]+$ ]]; then
             echo "::error file=account.hcl::no valid modules_ref in account.hcl"
             exit 1
           fi
@@ -7557,7 +7557,7 @@ jobs:
         id: modules-ref
         run: |
           ref=$(sed -nE 's/^[[:space:]]*modules_ref[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' account.hcl | head -n1)
-          if ! printf '%s' "$ref" | grep -qE '^[A-Za-z0-9._/-]+$'; then
+          if ! [[ $ref =~ ^[A-Za-z0-9._/-]+$ ]]; then
             echo "::error file=account.hcl::no valid modules_ref in account.hcl"
             exit 1
           fi

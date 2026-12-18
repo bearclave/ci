@@ -422,7 +422,7 @@ validate:
         # yet) is never initialised and has no lock to hold.
         mapfile -t excluded < <(jq -r '.excluded[]?' <<<"$SELECTION")
         for u in "${units[@]}"; do
-          if printf '%s\n' "${excluded[@]}" | grep -qxF -- "$u"; then continue; fi
+          if grep -qxF -- "$u" < <(printf '%s\n' "${excluded[@]}"); then continue; fi
           if ! git ls-files --error-unmatch -- "$u/.terraform.lock.hcl" >/dev/null 2>&1; then
             echo "::$level file=$u/terragrunt.hcl,title=Lock file::$u has no committed .terraform.lock.hcl. Run 'terragrunt run -- providers lock -platform=linux_amd64 -platform=darwin_arm64 -platform=linux_arm64' in $u and commit the file."
             missing=$((missing + 1))
