@@ -37,7 +37,7 @@ env:
 
 jobs:
   terraform:
-    @@include templates/_fragments/pull-request-runner.yml@@
+    @@include templates/_fragments/macmini-runner.yml@@
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -176,9 +176,11 @@ jobs:
           trivy config --exit-code 1 --severity HIGH,CRITICAL --ignorefile "$ignore" .
 
   conventions:
-    runs-on: ubuntu-24.04
+    @@include templates/_fragments/macmini-runner.yml@@
     timeout-minutes: 5
     steps:
+      @@include templates/_fragments/self-hosted-cli.yml@@
+
       @@include templates/_fragments/conventions-steps.yml@@
 
   gate:

@@ -82,10 +82,17 @@ TOOLS = {
     "TERRAFORM_DOCS": {"github": "terraform-docs/terraform-docs",
                        "asset": "terraform-docs-v{v}-linux-amd64.tar.gz",
                        "asset_arm64": "terraform-docs-v{v}-linux-arm64.tar.gz", "bump": False},
-    "GITLEAKS": {"github": "gitleaks/gitleaks", "asset": "gitleaks_{v}_linux_x64.tar.gz"},
-    "ACTIONLINT": {"github": "rhysd/actionlint", "asset": "actionlint_{v}_linux_amd64.tar.gz"},
-    "ZIZMOR": {"github": "zizmorcore/zizmor", "asset": "zizmor-x86_64-unknown-linux-gnu.tar.gz"},
-    "SHELLCHECK": {"github": "koalaman/shellcheck", "asset": "shellcheck-v{v}.linux.x86_64.tar.gz"},
+    "GITLEAKS": {"github": "gitleaks/gitleaks", "asset": "gitleaks_{v}_linux_x64.tar.gz",
+                 "asset_arm64": "gitleaks_{v}_linux_arm64.tar.gz"},
+    "ACTIONLINT": {"github": "rhysd/actionlint", "asset": "actionlint_{v}_linux_amd64.tar.gz",
+                   "asset_arm64": "actionlint_{v}_linux_arm64.tar.gz"},
+    "ZIZMOR": {"github": "zizmorcore/zizmor", "asset": "zizmor-x86_64-unknown-linux-gnu.tar.gz",
+               "asset_arm64": "zizmor-aarch64-unknown-linux-gnu.tar.gz"},
+    "SHELLCHECK": {"github": "koalaman/shellcheck", "asset": "shellcheck-v{v}.linux.x86_64.tar.gz",
+                   "asset_arm64": "shellcheck-v{v}.linux.aarch64.tar.gz"},
+    # gh and yq of a self-hosted runner (templates/_fragments/self-hosted-cli.yml).
+    "GH": {"github": "cli/cli", "asset": "gh_{v}_linux_amd64.tar.gz", "asset_arm64": "gh_{v}_linux_arm64.tar.gz"},
+    "YQ": {"github": "mikefarah/yq", "asset": "yq_linux_amd64", "asset_arm64": "yq_linux_arm64"},
 }
 # Providers whose source is not in _common/templates/*.tmpl (a unit
 # generates it itself).
@@ -94,7 +101,7 @@ PROVIDER_SOURCES = {"msgraph": "microsoft/msgraph"}
 TOOL_FILES = (".github/tool-versions.env",)
 PROVIDER_FILES = ("root.hcl", "account.hcl")
 SOURCE_FILES = ("_common/templates/versions.tf.tmpl",)
-CI_TOOL_FILES = ("templates/security.yml",)
+CI_TOOL_FILES = ("templates/security.yml", "templates/_fragments/self-hosted-cli.yml")
 LOCK_FILE = ".terraform.lock.hcl"
 # The platforms whose h1 hash a lock file carries (toolchain.md): GitHub's
 # runners and the NAS, the Mac, the Mac mini runner. Terraform checks a
@@ -172,14 +179,15 @@ def has_key(text: str, key: str) -> bool:
 
 
 def set_arm64(text: str, name: str, sha256: str) -> str:
-    """text with NAME_SHA256_ARM64 set, added after NAME_SHA256 when missing."""
+    """text with NAME_SHA256_ARM64 set, added after NAME_SHA256 (env or YAML,
+    its indentation kept) when missing."""
     key = f"{name}_SHA256_ARM64"
     if has_key(text, key):
         return set_value(text, key, sha256)
-    m = re.search(r'^' + re.escape(name) + r'_SHA256=.*$', text, re.M)
+    m = re.search(r'^([ \t]*)' + re.escape(name) + r'_SHA256(\s*[=:]\s*).*$', text, re.M)
     if not m:
         raise KeyError(f"{name}_SHA256")
-    return text[:m.end()] + f"\n{key}={sha256}" + text[m.end():]
+    return text[:m.end()] + f"\n{m.group(1)}{key}{m.group(2)}{sha256}" + text[m.end():]
 
 
 VERSIONS_BLOCK = re.compile(r"^([ \t]*)versions\s*=\s*\{(.*?)^\1\}", re.M | re.S)
@@ -400,8 +408,8 @@ def plan_tools(plan: Plan, path: str, text: str, up: Upstream, now) -> None:
             plan.notes.append(f"`{name}` in `{path}`: not a known tool, not checked")
             continue
         spec = TOOLS[name]
-        # The arm64 checksum where the file pins the amd64 one in env form.
-        arm64 = "asset_arm64" in spec and re.search(r'^' + name + r'_SHA256=', text, re.M) is not None
+        # The arm64 checksum wherever the file pins the amd64 one.
+        arm64 = "asset_arm64" in spec and has_key(text, f"{name}_SHA256")
         try:
             releases = up.tool(name)
             same, major = pick(current, releases, now) if spec.get("bump", True) else (None, None)

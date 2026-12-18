@@ -40,9 +40,13 @@ fetch() {
   echo "$want  $out" | sha256sum -c - >/dev/null
 }
 
+# A cached terragrunt is checked again: the apply runs it, and a cache saved
+# on main may come from the Mac mini (bearclave/ci docs/runners.md).
 install_terragrunt() {
-  [ -x "$BIN/terragrunt" ] && return 0
   local want; want=$(sum TERRAGRUNT)
+  if [ -x "$BIN/terragrunt" ] && echo "$want  $BIN/terragrunt" | sha256sum -c - >/dev/null 2>&1; then
+    return 0
+  fi
   fetch "https://github.com/gruntwork-io/terragrunt/releases/download/v${TERRAGRUNT_VERSION}/terragrunt_linux_${arch}" \
         "$want" "$BIN/terragrunt"
 }

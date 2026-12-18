@@ -1,0 +1,34 @@
+# gh and yq on a self-hosted runner (docs/runners.md): the bare image lacks
+# both, GitHub's runners have them and skip the step. Release assets for the
+# machine's architecture, checked against the sha256 below; deps.yml bumps
+# them like the tools of security.yml.
+- name: gh and yq of the self-hosted runner
+  if: runner.environment == 'self-hosted'
+  env:
+    GH_VERSION: "2.107.0"
+    GH_SHA256: 3ff57ee1d323cf8ccb836f8fa4e59b9490aec0ebf596478e90f2ddd796bbb270
+    GH_SHA256_ARM64: 2aa49071b5cc4665ae6f3af7d513f874fa9a648daf0aa4107f0630444ffbca1f
+    YQ_VERSION: "4.54.3"
+    YQ_SHA256: 129534601871538efe0ba4c5e62a34fb1d5f469bcb975c4fddeb467d82974973
+    YQ_SHA256_ARM64: 89f69310b61b68d1245065a1241d1fc843f7a36cd6103ffd77ad987613bd1b67
+  run: |
+    set -euo pipefail
+    case "$(uname -m)" in
+      x86_64) arch=amd64 gh_sum=$GH_SHA256 yq_sum=$YQ_SHA256 ;;
+      aarch64) arch=arm64 gh_sum=$GH_SHA256_ARM64 yq_sum=$YQ_SHA256_ARM64 ;;
+      *) echo "::error::no gh and yq for $(uname -m)"; exit 1 ;;
+    esac
+    bin="$RUNNER_TEMP/cli"
+    t=$(mktemp -d)
+    mkdir -p "$bin"
+    curl -fsSL --retry 3 -o "$t/gh.tgz" \
+      "https://github.com/cli/cli/releases/download/v$GH_VERSION/gh_${GH_VERSION}_linux_$arch.tar.gz"
+    echo "$gh_sum  $t/gh.tgz" | sha256sum -c - >/dev/null
+    tar -xzf "$t/gh.tgz" -C "$t"
+    mv "$t/gh_${GH_VERSION}_linux_$arch/bin/gh" "$bin/gh"
+    curl -fsSL --retry 3 -o "$bin/yq" "https://github.com/mikefarah/yq/releases/download/v$YQ_VERSION/yq_linux_$arch"
+    echo "$yq_sum  $bin/yq" | sha256sum -c - >/dev/null
+    chmod +x "$bin/yq"
+    echo "$bin" >>"$GITHUB_PATH"
+    "$bin/gh" --version | head -1
+    "$bin/yq" --version

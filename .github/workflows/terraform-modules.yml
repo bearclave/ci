@@ -38,15 +38,14 @@ env:
 
 jobs:
   terraform:
-    # Where a job of a pull request runs that writes nothing and signs in, if at
-    # all, as the read-only plan identity (docs/runners.md): the Mac mini runner
-    # for a private repository that the organisation variable RUNNER_MACMINI
-    # names (a JSON array of repository names, from iac-github), never from a
-    # fork; GitHub's ubuntu-24.04 for everything else - every push, schedule and
-    # manual run, every public repository, and every repository while the
-    # variable is [] or missing. Never a run of main: its outputs, artifacts and caches reach the
-    # apply, which runs on GitHub as the identity that writes.
-    runs-on: ${{ github.event_name == 'pull_request' && github.event.repository.private && github.event.pull_request.head.repo.full_name == github.repository && contains(fromJSON(vars.RUNNER_MACMINI || '[]'), github.event.repository.name) && fromJSON('["self-hosted", "macmini"]') || 'ubuntu-24.04' }}
+    # The runner of a job that writes nothing and signs in, if at all, as the
+    # read-only plan identity (docs/runners.md): the Mac mini for a repository
+    # the organisation variable RUNNER_MACMINI names (a JSON array of
+    # owner/name, from iac-github), any event but a pull request from a fork;
+    # GitHub's ubuntu-24.04 for every other repository and while the variable
+    # is [] or missing. The jobs that write (apply, destroy approval, the gate,
+    # verify) never carry it.
+    runs-on: ${{ contains(fromJSON(vars.RUNNER_MACMINI || '[]'), github.repository) && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted", "macmini"]') || 'ubuntu-24.04' }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -105,9 +104,13 @@ jobs:
             echo "$want  $out" | sha256sum -c - >/dev/null
           }
 
+          # A cached terragrunt is checked again: the apply runs it, and a cache saved
+          # on main may come from the Mac mini (bearclave/ci docs/runners.md).
           install_terragrunt() {
-            [ -x "$BIN/terragrunt" ] && return 0
             local want; want=$(sum TERRAGRUNT)
+            if [ -x "$BIN/terragrunt" ] && echo "$want  $BIN/terragrunt" | sha256sum -c - >/dev/null 2>&1; then
+              return 0
+            fi
             fetch "https://github.com/gruntwork-io/terragrunt/releases/download/v${TERRAGRUNT_VERSION}/terragrunt_linux_${arch}" \
                   "$want" "$BIN/terragrunt"
           }
@@ -501,9 +504,51 @@ jobs:
           trivy config --exit-code 1 --severity HIGH,CRITICAL --ignorefile "$ignore" .
 
   conventions:
-    runs-on: ubuntu-24.04
+    # The runner of a job that writes nothing and signs in, if at all, as the
+    # read-only plan identity (docs/runners.md): the Mac mini for a repository
+    # the organisation variable RUNNER_MACMINI names (a JSON array of
+    # owner/name, from iac-github), any event but a pull request from a fork;
+    # GitHub's ubuntu-24.04 for every other repository and while the variable
+    # is [] or missing. The jobs that write (apply, destroy approval, the gate,
+    # verify) never carry it.
+    runs-on: ${{ contains(fromJSON(vars.RUNNER_MACMINI || '[]'), github.repository) && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted", "macmini"]') || 'ubuntu-24.04' }}
     timeout-minutes: 5
     steps:
+      # gh and yq on a self-hosted runner (docs/runners.md): the bare image lacks
+      # both, GitHub's runners have them and skip the step. Release assets for the
+      # machine's architecture, checked against the sha256 below; deps.yml bumps
+      # them like the tools of security.yml.
+      - name: gh and yq of the self-hosted runner
+        if: runner.environment == 'self-hosted'
+        env:
+          GH_VERSION: "2.107.0"
+          GH_SHA256: 3ff57ee1d323cf8ccb836f8fa4e59b9490aec0ebf596478e90f2ddd796bbb270
+          GH_SHA256_ARM64: 2aa49071b5cc4665ae6f3af7d513f874fa9a648daf0aa4107f0630444ffbca1f
+          YQ_VERSION: "4.54.3"
+          YQ_SHA256: 129534601871538efe0ba4c5e62a34fb1d5f469bcb975c4fddeb467d82974973
+          YQ_SHA256_ARM64: 89f69310b61b68d1245065a1241d1fc843f7a36cd6103ffd77ad987613bd1b67
+        run: |
+          set -euo pipefail
+          case "$(uname -m)" in
+            x86_64) arch=amd64 gh_sum=$GH_SHA256 yq_sum=$YQ_SHA256 ;;
+            aarch64) arch=arm64 gh_sum=$GH_SHA256_ARM64 yq_sum=$YQ_SHA256_ARM64 ;;
+            *) echo "::error::no gh and yq for $(uname -m)"; exit 1 ;;
+          esac
+          bin="$RUNNER_TEMP/cli"
+          t=$(mktemp -d)
+          mkdir -p "$bin"
+          curl -fsSL --retry 3 -o "$t/gh.tgz" \
+            "https://github.com/cli/cli/releases/download/v$GH_VERSION/gh_${GH_VERSION}_linux_$arch.tar.gz"
+          echo "$gh_sum  $t/gh.tgz" | sha256sum -c - >/dev/null
+          tar -xzf "$t/gh.tgz" -C "$t"
+          mv "$t/gh_${GH_VERSION}_linux_$arch/bin/gh" "$bin/gh"
+          curl -fsSL --retry 3 -o "$bin/yq" "https://github.com/mikefarah/yq/releases/download/v$YQ_VERSION/yq_linux_$arch"
+          echo "$yq_sum  $bin/yq" | sha256sum -c - >/dev/null
+          chmod +x "$bin/yq"
+          echo "$bin" >>"$GITHUB_PATH"
+          "$bin/gh" --version | head -1
+          "$bin/yq" --version
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false

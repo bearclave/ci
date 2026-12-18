@@ -191,7 +191,14 @@ jobs:
   # after a failure and the gate reads `lint`. Outside a pull request the
   # caller's push paths have already decided.
   select:
-    runs-on: ubuntu-24.04
+    # The runner of a job that writes nothing and signs in, if at all, as the
+    # read-only plan identity (docs/runners.md): the Mac mini for a repository
+    # the organisation variable RUNNER_MACMINI names (a JSON array of
+    # owner/name, from iac-github), any event but a pull request from a fork;
+    # GitHub's ubuntu-24.04 for every other repository and while the variable
+    # is [] or missing. The jobs that write (apply, destroy approval, the gate,
+    # verify) never carry it.
+    runs-on: ${{ contains(fromJSON(vars.RUNNER_MACMINI || '[]'), github.repository) && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted", "macmini"]') || 'ubuntu-24.04' }}
     timeout-minutes: 15
     permissions:
       contents: read
@@ -204,6 +211,41 @@ jobs:
       selection: ${{ steps.units.outputs.selection }}
       shards: ${{ steps.shards.outputs.shards }}
     steps:
+      # gh and yq on a self-hosted runner (docs/runners.md): the bare image lacks
+      # both, GitHub's runners have them and skip the step. Release assets for the
+      # machine's architecture, checked against the sha256 below; deps.yml bumps
+      # them like the tools of security.yml.
+      - name: gh and yq of the self-hosted runner
+        if: runner.environment == 'self-hosted'
+        env:
+          GH_VERSION: "2.107.0"
+          GH_SHA256: 3ff57ee1d323cf8ccb836f8fa4e59b9490aec0ebf596478e90f2ddd796bbb270
+          GH_SHA256_ARM64: 2aa49071b5cc4665ae6f3af7d513f874fa9a648daf0aa4107f0630444ffbca1f
+          YQ_VERSION: "4.54.3"
+          YQ_SHA256: 129534601871538efe0ba4c5e62a34fb1d5f469bcb975c4fddeb467d82974973
+          YQ_SHA256_ARM64: 89f69310b61b68d1245065a1241d1fc843f7a36cd6103ffd77ad987613bd1b67
+        run: |
+          set -euo pipefail
+          case "$(uname -m)" in
+            x86_64) arch=amd64 gh_sum=$GH_SHA256 yq_sum=$YQ_SHA256 ;;
+            aarch64) arch=arm64 gh_sum=$GH_SHA256_ARM64 yq_sum=$YQ_SHA256_ARM64 ;;
+            *) echo "::error::no gh and yq for $(uname -m)"; exit 1 ;;
+          esac
+          bin="$RUNNER_TEMP/cli"
+          t=$(mktemp -d)
+          mkdir -p "$bin"
+          curl -fsSL --retry 3 -o "$t/gh.tgz" \
+            "https://github.com/cli/cli/releases/download/v$GH_VERSION/gh_${GH_VERSION}_linux_$arch.tar.gz"
+          echo "$gh_sum  $t/gh.tgz" | sha256sum -c - >/dev/null
+          tar -xzf "$t/gh.tgz" -C "$t"
+          mv "$t/gh_${GH_VERSION}_linux_$arch/bin/gh" "$bin/gh"
+          curl -fsSL --retry 3 -o "$bin/yq" "https://github.com/mikefarah/yq/releases/download/v$YQ_VERSION/yq_linux_$arch"
+          echo "$yq_sum  $bin/yq" | sha256sum -c - >/dev/null
+          chmod +x "$bin/yq"
+          echo "$bin" >>"$GITHUB_PATH"
+          "$bin/gh" --version | head -1
+          "$bin/yq" --version
+
       # A file list that cannot be read plans rather than skips.
       - name: Paths the change touches
         id: diff
@@ -2469,9 +2511,13 @@ jobs:
             echo "$want  $out" | sha256sum -c - >/dev/null
           }
 
+          # A cached terragrunt is checked again: the apply runs it, and a cache saved
+          # on main may come from the Mac mini (bearclave/ci docs/runners.md).
           install_terragrunt() {
-            [ -x "$BIN/terragrunt" ] && return 0
             local want; want=$(sum TERRAGRUNT)
+            if [ -x "$BIN/terragrunt" ] && echo "$want  $BIN/terragrunt" | sha256sum -c - >/dev/null 2>&1; then
+              return 0
+            fi
             fetch "https://github.com/gruntwork-io/terragrunt/releases/download/v${TERRAGRUNT_VERSION}/terragrunt_linux_${arch}" \
                   "$want" "$BIN/terragrunt"
           }
@@ -3178,7 +3224,9 @@ jobs:
       # plan-shards of them, the units dealt out in turn. The whole tree is
       # listed unit by unit for that, the same directories select-units.py
       # counts as units. The deleted units go to the first share. Behind a
-      # VPN there is one share: the network has one peer for the runners.
+      # VPN there is one share: the network has one peer for the runners. On
+      # the Mac mini (where select runs when the shares do) at most two, its
+      # two runners: a share more is the same work waiting in the queue.
       - name: Shares of the plan
         if: steps.diff.outputs.relevant != 'false'
         id: shards
@@ -3187,6 +3235,9 @@ jobs:
           MAX_SHARDS: ${{ inputs.vpn-script != '' && 1 || inputs.plan-shards }}
         run: |
           set -euo pipefail
+          if [ "$RUNNER_ENVIRONMENT" = self-hosted ] && [ "$MAX_SHARDS" -gt 2 ]; then
+            MAX_SHARDS=2
+          fi
           if [ "$(jq -r .all <<<"$SELECTION")" = "true" ]; then
             units=$(git ls-files -- '*/terragrunt.hcl' | sed 's|/terragrunt\.hcl$||' |
               grep -vE '(^|/)\.' | jq -R . | jq -sc .)
@@ -3214,15 +3265,14 @@ jobs:
   validate:
     needs: select
     if: ${{ !cancelled() && needs.select.result == 'success' && needs.select.outputs.relevant != 'false' }}
-    # Where a job of a pull request runs that writes nothing and signs in, if at
-    # all, as the read-only plan identity (docs/runners.md): the Mac mini runner
-    # for a private repository that the organisation variable RUNNER_MACMINI
-    # names (a JSON array of repository names, from iac-github), never from a
-    # fork; GitHub's ubuntu-24.04 for everything else - every push, schedule and
-    # manual run, every public repository, and every repository while the
-    # variable is [] or missing. Never a run of main: its outputs, artifacts and caches reach the
-    # apply, which runs on GitHub as the identity that writes.
-    runs-on: ${{ github.event_name == 'pull_request' && github.event.repository.private && github.event.pull_request.head.repo.full_name == github.repository && contains(fromJSON(vars.RUNNER_MACMINI || '[]'), github.event.repository.name) && fromJSON('["self-hosted", "macmini"]') || 'ubuntu-24.04' }}
+    # The runner of a job that writes nothing and signs in, if at all, as the
+    # read-only plan identity (docs/runners.md): the Mac mini for a repository
+    # the organisation variable RUNNER_MACMINI names (a JSON array of
+    # owner/name, from iac-github), any event but a pull request from a fork;
+    # GitHub's ubuntu-24.04 for every other repository and while the variable
+    # is [] or missing. The jobs that write (apply, destroy approval, the gate,
+    # verify) never carry it.
+    runs-on: ${{ contains(fromJSON(vars.RUNNER_MACMINI || '[]'), github.repository) && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted", "macmini"]') || 'ubuntu-24.04' }}
     timeout-minutes: 15
     permissions:
       contents: read
@@ -3303,9 +3353,13 @@ jobs:
             echo "$want  $out" | sha256sum -c - >/dev/null
           }
 
+          # A cached terragrunt is checked again: the apply runs it, and a cache saved
+          # on main may come from the Mac mini (bearclave/ci docs/runners.md).
           install_terragrunt() {
-            [ -x "$BIN/terragrunt" ] && return 0
             local want; want=$(sum TERRAGRUNT)
+            if [ -x "$BIN/terragrunt" ] && echo "$want  $BIN/terragrunt" | sha256sum -c - >/dev/null 2>&1; then
+              return 0
+            fi
             fetch "https://github.com/gruntwork-io/terragrunt/releases/download/v${TERRAGRUNT_VERSION}/terragrunt_linux_${arch}" \
                   "$want" "$BIN/terragrunt"
           }
@@ -3556,14 +3610,13 @@ jobs:
     # The jobs that reach the managed resources (plan shares, apply) run where
     # those are reachable: the NAS runner on the home network for iac-home
     # (network-runner, docs/runners.md); with the default network-runner the
-    # runner of a pull request job (_fragments/pull-request-runner.yml: the
-    # Mac mini for the repositories of RUNNER_MACMINI, else GitHub). The plan
-    # on main stays on GitHub: the apply goes by its verdict.
+    # runner of _fragments/macmini-runner.yml (the Mac mini for the
+    # repositories of RUNNER_MACMINI, else GitHub). The apply does not trust
+    # its verdict on destroys (apply-guard.sh).
     runs-on: >-
       ${{ inputs.network-runner == '"ubuntu-24.04"'
-      && (github.event_name == 'pull_request' && github.event.repository.private
-          && github.event.pull_request.head.repo.full_name == github.repository
-          && contains(fromJSON(vars.RUNNER_MACMINI || '[]'), github.event.repository.name)
+      && (contains(fromJSON(vars.RUNNER_MACMINI || '[]'), github.repository)
+          && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
           && fromJSON('["self-hosted", "macmini"]') || 'ubuntu-24.04')
       || fromJSON(inputs.network-runner) }}
     timeout-minutes: 20
@@ -3663,9 +3716,13 @@ jobs:
             echo "$want  $out" | sha256sum -c - >/dev/null
           }
 
+          # A cached terragrunt is checked again: the apply runs it, and a cache saved
+          # on main may come from the Mac mini (bearclave/ci docs/runners.md).
           install_terragrunt() {
-            [ -x "$BIN/terragrunt" ] && return 0
             local want; want=$(sum TERRAGRUNT)
+            if [ -x "$BIN/terragrunt" ] && echo "$want  $BIN/terragrunt" | sha256sum -c - >/dev/null 2>&1; then
+              return 0
+            fi
             fetch "https://github.com/gruntwork-io/terragrunt/releases/download/v${TERRAGRUNT_VERSION}/terragrunt_linux_${arch}" \
                   "$want" "$BIN/terragrunt"
           }
@@ -5675,7 +5732,14 @@ jobs:
   plan:
     needs: [select, validate, plan-shard]
     if: ${{ !cancelled() && needs.select.result == 'success' && needs.select.outputs.relevant != 'false' }}
-    runs-on: ubuntu-24.04
+    # The runner of a job that writes nothing and signs in, if at all, as the
+    # read-only plan identity (docs/runners.md): the Mac mini for a repository
+    # the organisation variable RUNNER_MACMINI names (a JSON array of
+    # owner/name, from iac-github), any event but a pull request from a fork;
+    # GitHub's ubuntu-24.04 for every other repository and while the variable
+    # is [] or missing. The jobs that write (apply, destroy approval, the gate,
+    # verify) never carry it.
+    runs-on: ${{ contains(fromJSON(vars.RUNNER_MACMINI || '[]'), github.repository) && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted", "macmini"]') || 'ubuntu-24.04' }}
     timeout-minutes: 10
     permissions:
       contents: read
@@ -5688,6 +5752,41 @@ jobs:
       planned_at: ${{ steps.planned.outputs.at }}
       selection: ${{ needs.select.outputs.selection }}
     steps:
+      # gh and yq on a self-hosted runner (docs/runners.md): the bare image lacks
+      # both, GitHub's runners have them and skip the step. Release assets for the
+      # machine's architecture, checked against the sha256 below; deps.yml bumps
+      # them like the tools of security.yml.
+      - name: gh and yq of the self-hosted runner
+        if: runner.environment == 'self-hosted'
+        env:
+          GH_VERSION: "2.107.0"
+          GH_SHA256: 3ff57ee1d323cf8ccb836f8fa4e59b9490aec0ebf596478e90f2ddd796bbb270
+          GH_SHA256_ARM64: 2aa49071b5cc4665ae6f3af7d513f874fa9a648daf0aa4107f0630444ffbca1f
+          YQ_VERSION: "4.54.3"
+          YQ_SHA256: 129534601871538efe0ba4c5e62a34fb1d5f469bcb975c4fddeb467d82974973
+          YQ_SHA256_ARM64: 89f69310b61b68d1245065a1241d1fc843f7a36cd6103ffd77ad987613bd1b67
+        run: |
+          set -euo pipefail
+          case "$(uname -m)" in
+            x86_64) arch=amd64 gh_sum=$GH_SHA256 yq_sum=$YQ_SHA256 ;;
+            aarch64) arch=arm64 gh_sum=$GH_SHA256_ARM64 yq_sum=$YQ_SHA256_ARM64 ;;
+            *) echo "::error::no gh and yq for $(uname -m)"; exit 1 ;;
+          esac
+          bin="$RUNNER_TEMP/cli"
+          t=$(mktemp -d)
+          mkdir -p "$bin"
+          curl -fsSL --retry 3 -o "$t/gh.tgz" \
+            "https://github.com/cli/cli/releases/download/v$GH_VERSION/gh_${GH_VERSION}_linux_$arch.tar.gz"
+          echo "$gh_sum  $t/gh.tgz" | sha256sum -c - >/dev/null
+          tar -xzf "$t/gh.tgz" -C "$t"
+          mv "$t/gh_${GH_VERSION}_linux_$arch/bin/gh" "$bin/gh"
+          curl -fsSL --retry 3 -o "$bin/yq" "https://github.com/mikefarah/yq/releases/download/v$YQ_VERSION/yq_linux_$arch"
+          echo "$yq_sum  $bin/yq" | sha256sum -c - >/dev/null
+          chmod +x "$bin/yq"
+          echo "$bin" >>"$GITHUB_PATH"
+          "$bin/gh" --version | head -1
+          "$bin/yq" --version
+
       # Only the scripts this job runs; the rest stay with the plan jobs. A
       # step per large script: actionlint deadlocks on a run script of more
       # than about 64 KB.
@@ -7496,9 +7595,13 @@ jobs:
             echo "$want  $out" | sha256sum -c - >/dev/null
           }
 
+          # A cached terragrunt is checked again: the apply runs it, and a cache saved
+          # on main may come from the Mac mini (bearclave/ci docs/runners.md).
           install_terragrunt() {
-            [ -x "$BIN/terragrunt" ] && return 0
             local want; want=$(sum TERRAGRUNT)
+            if [ -x "$BIN/terragrunt" ] && echo "$want  $BIN/terragrunt" | sha256sum -c - >/dev/null 2>&1; then
+              return 0
+            fi
             fetch "https://github.com/gruntwork-io/terragrunt/releases/download/v${TERRAGRUNT_VERSION}/terragrunt_linux_${arch}" \
                   "$want" "$BIN/terragrunt"
           }
@@ -8078,6 +8181,96 @@ jobs:
           __CI_EOF__
           chmod +x "$d/verify-apply.py"
 
+      # The guard of the apply job (terragrunt-jobs.yml): terraform behind
+      # apply-guard.sh, which deletes nothing without an approval (docs/terragrunt.md).
+      - name: Apply guard scripts
+        run: |
+          d="$RUNNER_TEMP/ci"
+          cat >"$d/apply-guard.sh" <<'__CI_EOF__'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          # terraform for terragrunt in the apply job (TG_TF_PATH): apply and destroy through a saved plan that deletes only when DESTROY_ALLOWED=true.
+
+          real=${TF_REAL:?TF_REAL: the path of terraform}
+          cmd=${1:-}
+          case "$cmd" in
+            apply | destroy) shift ;;
+            *) exec "$real" "$@" ;;
+          esac
+
+          plan_args=(-input=false)
+          apply_args=(-input=false)
+          [ "$cmd" = destroy ] && plan_args+=(-destroy)
+          for a in "$@"; do
+            case "$a" in
+              -auto-approve | -auto-approve=* | -input=*) ;;
+              -lock=* | -lock-timeout=* | -parallelism=* | -no-color | -compact-warnings)
+                plan_args+=("$a")
+                apply_args+=("$a")
+                ;;
+              -*) plan_args+=("$a") ;;
+              *)
+                echo "apply-guard: unexpected argument '$a' to terraform $cmd" >&2
+                exit 2
+                ;;
+            esac
+          done
+
+          dir=$(mktemp -d "${TMPDIR:-/tmp}/apply-guard.XXXXXX")
+          trap 'rm -rf "$dir"' EXIT
+          # The plan's own output stays out of the apply log, whose check warnings the
+          # verification reads: only its summary line shows.
+          if ! "$real" plan "${plan_args[@]}" -out="$dir/plan" >"$dir/plan.txt" 2>&1; then
+            cat "$dir/plan.txt" >&2
+            exit 1
+          fi
+          grep -E '^(Plan:|No changes\.)' "$dir/plan.txt" || true
+          "$real" show -json "$dir/plan" >"$dir/plan.json"
+          deletes=$(plan-deletes.py <"$dir/plan.json")
+          if [ -n "$deletes" ] && [ "${DESTROY_ALLOWED:-}" != true ]; then
+            echo "::error title=Destroy not approved::$PWD: the apply would delete or replace $(tr '\n' ' ' <<<"$deletes")- not approved (the destroy job, or a manual run with allow-destroy)." >&2
+            exit 1
+          fi
+          exec "$real" apply "${apply_args[@]}" "$dir/plan"
+          __CI_EOF__
+          cat >"$d/plan-deletes.py" <<'__CI_EOF__'
+          #!/usr/bin/env python3
+          """Prints the addresses a saved plan deletes or replaces, one per line.
+
+          Reads `terraform show -json <plan>` on stdin. The apply guard
+          (apply-guard.sh) refuses a plan with any of them unless the destroys were
+          approved. Exit 0 with nothing printed: the plan deletes nothing.
+          """
+          import json
+          import sys
+
+
+          def deletes(plan: dict) -> list:
+              """Addresses whose change includes a delete (a destroy or a replace)."""
+              out = []
+              for rc in plan.get("resource_changes") or []:
+                  actions = (rc.get("change") or {}).get("actions") or []
+                  if "delete" in actions:
+                      out.append(rc.get("address", "?"))
+              return out
+
+
+          def main() -> int:
+              try:
+                  plan = json.load(sys.stdin)
+              except json.JSONDecodeError as e:
+                  print(f"plan-deletes: not a JSON plan ({e})", file=sys.stderr)
+                  return 2
+              for address in deletes(plan):
+                  print(address)
+              return 0
+
+
+          if __name__ == "__main__":
+              sys.exit(main())
+          __CI_EOF__
+          chmod +x "$d/apply-guard.sh" "$d/plan-deletes.py"
+
       - name: Tool versions
         id: versions
         run: grep '^TERRAFORM_VERSION=' .github/tool-versions.env >>"$GITHUB_OUTPUT"
@@ -8214,6 +8407,25 @@ jobs:
           az login --service-principal --username "$ARM_CLIENT_ID" --tenant "$ARM_TENANT_ID" \
             --federated-token "$token" --allow-no-subscriptions --output none
 
+      # The jobs before this one may have run on the Mac mini (docs/runners.md),
+      # so the apply trusts none of their verdicts on destroys: terragrunt runs
+      # terraform through apply-guard.sh, which saves the plan of every unit and
+      # applies a delete or replace only when the destroy job found the approval
+      # (or a manual run allows destroys, or a schedule renews its unit).
+      - name: Apply guard
+        env:
+          ALLOWED: >-
+            ${{ inputs.allow-destroy || needs.destroy.outputs.approved == 'true'
+            || github.event_name == 'schedule' }}
+        run: |
+          set -euo pipefail
+          {
+            echo "TF_REAL=$(command -v terraform)"
+            echo "TG_TF_PATH=$RUNNER_TEMP/ci/apply-guard.sh"
+            echo "DESTROY_ALLOWED=$ALLOWED"
+          } >>"$GITHUB_ENV"
+          echo "Destroys allowed: $ALLOWED"
+
       # A minute of slack: the Activity Log stamps an operation when Azure
       # received it, the runner's clock may differ.
       - name: Start of the apply
@@ -8239,7 +8451,20 @@ jobs:
             exit 0
           fi
           mkdir -p "$TG_PROVIDER_CACHE_DIR"
-          git worktree add --detach "$RUNNER_TEMP/base" "$(jq -r .base <<<"$SELECTION")"
+          # The list comes from the select job: each unit must be gone from
+          # this commit and a unit of the base, an ancestor of it.
+          base=$(jq -r .base <<<"$SELECTION")
+          if ! git merge-base --is-ancestor "$base" HEAD; then
+            echo "::error::the base $base of the deleted units is not an ancestor of $GITHUB_SHA"
+            exit 1
+          fi
+          for u in "${deleted[@]}"; do
+            if [ -e "$u/terragrunt.hcl" ] || ! git cat-file -e "$base:$u/terragrunt.hcl" 2>/dev/null; then
+              echo "::error::$u is not a unit deleted since $base"
+              exit 1
+            fi
+          done
+          git worktree add --detach "$RUNNER_TEMP/base" "$base"
           args=()
           for u in "${deleted[@]}"; do args+=(--queue-include-dir "$u"); done
           cd "$RUNNER_TEMP/base"
@@ -8413,12 +8638,54 @@ jobs:
     if: >-
       always() && github.event_name != 'pull_request'
       && contains(fromJSON('["success", "failure", "cancelled"]'), needs.apply.result)
-    runs-on: ubuntu-24.04
+    # The runner of a job that writes nothing and signs in, if at all, as the
+    # read-only plan identity (docs/runners.md): the Mac mini for a repository
+    # the organisation variable RUNNER_MACMINI names (a JSON array of
+    # owner/name, from iac-github), any event but a pull request from a fork;
+    # GitHub's ubuntu-24.04 for every other repository and while the variable
+    # is [] or missing. The jobs that write (apply, destroy approval, the gate,
+    # verify) never carry it.
+    runs-on: ${{ contains(fromJSON(vars.RUNNER_MACMINI || '[]'), github.repository) && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted", "macmini"]') || 'ubuntu-24.04' }}
     timeout-minutes: 5
     permissions:
       contents: read
       pull-requests: write
     steps:
+      # gh and yq on a self-hosted runner (docs/runners.md): the bare image lacks
+      # both, GitHub's runners have them and skip the step. Release assets for the
+      # machine's architecture, checked against the sha256 below; deps.yml bumps
+      # them like the tools of security.yml.
+      - name: gh and yq of the self-hosted runner
+        if: runner.environment == 'self-hosted'
+        env:
+          GH_VERSION: "2.107.0"
+          GH_SHA256: 3ff57ee1d323cf8ccb836f8fa4e59b9490aec0ebf596478e90f2ddd796bbb270
+          GH_SHA256_ARM64: 2aa49071b5cc4665ae6f3af7d513f874fa9a648daf0aa4107f0630444ffbca1f
+          YQ_VERSION: "4.54.3"
+          YQ_SHA256: 129534601871538efe0ba4c5e62a34fb1d5f469bcb975c4fddeb467d82974973
+          YQ_SHA256_ARM64: 89f69310b61b68d1245065a1241d1fc843f7a36cd6103ffd77ad987613bd1b67
+        run: |
+          set -euo pipefail
+          case "$(uname -m)" in
+            x86_64) arch=amd64 gh_sum=$GH_SHA256 yq_sum=$YQ_SHA256 ;;
+            aarch64) arch=arm64 gh_sum=$GH_SHA256_ARM64 yq_sum=$YQ_SHA256_ARM64 ;;
+            *) echo "::error::no gh and yq for $(uname -m)"; exit 1 ;;
+          esac
+          bin="$RUNNER_TEMP/cli"
+          t=$(mktemp -d)
+          mkdir -p "$bin"
+          curl -fsSL --retry 3 -o "$t/gh.tgz" \
+            "https://github.com/cli/cli/releases/download/v$GH_VERSION/gh_${GH_VERSION}_linux_$arch.tar.gz"
+          echo "$gh_sum  $t/gh.tgz" | sha256sum -c - >/dev/null
+          tar -xzf "$t/gh.tgz" -C "$t"
+          mv "$t/gh_${GH_VERSION}_linux_$arch/bin/gh" "$bin/gh"
+          curl -fsSL --retry 3 -o "$bin/yq" "https://github.com/mikefarah/yq/releases/download/v$YQ_VERSION/yq_linux_$arch"
+          echo "$yq_sum  $bin/yq" | sha256sum -c - >/dev/null
+          chmod +x "$bin/yq"
+          echo "$bin" >>"$GITHUB_PATH"
+          "$bin/gh" --version | head -1
+          "$bin/yq" --version
+
       - name: Report scripts
         run: |
           d="$RUNNER_TEMP/ci"

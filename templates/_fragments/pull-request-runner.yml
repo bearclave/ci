@@ -1,9 +1,0 @@
-# Where a job of a pull request runs that writes nothing and signs in, if at
-# all, as the read-only plan identity (docs/runners.md): the Mac mini runner
-# for a private repository that the organisation variable RUNNER_MACMINI
-# names (a JSON array of repository names, from iac-github), never from a
-# fork; GitHub's ubuntu-24.04 for everything else - every push, schedule and
-# manual run, every public repository, and every repository while the
-# variable is [] or missing. Never a run of main: its outputs, artifacts and caches reach the
-# apply, which runs on GitHub as the identity that writes.
-runs-on: ${{ github.event_name == 'pull_request' && github.event.repository.private && github.event.pull_request.head.repo.full_name == github.repository && contains(fromJSON(vars.RUNNER_MACMINI || '[]'), github.event.repository.name) && fromJSON('["self-hosted", "macmini"]') || 'ubuntu-24.04' }}

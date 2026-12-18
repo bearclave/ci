@@ -237,6 +237,12 @@ class PlanRepo(unittest.TestCase):
                                          self.FakeUp(), NOW)
         self.assertEqual(plan.changed(originals), {})
 
+    def test_set_arm64_yaml(self):
+        text = "    env:\n      GH_VERSION: \"2.1.0\"\n      GH_SHA256: " + "a" * 64 + "\n      YQ_VERSION: x\n"
+        out = deps.set_arm64(text, "GH", "b" * 64)
+        self.assertIn("      GH_SHA256: " + "a" * 64 + "\n      GH_SHA256_ARM64: " + "b" * 64 + "\n      YQ_VERSION", out)
+        self.assertIn("GH_SHA256_ARM64: " + "c" * 64, deps.set_tool(out, "GH", "2.2.0", "d" * 64, "c" * 64))
+
     def test_set_arm64_replaces(self):
         text = "X_SHA256=" + "a" * 64 + "\nX_SHA256_ARM64=" + "b" * 64 + "\n"
         self.assertEqual(deps.set_arm64(text, "X", "c" * 64), "X_SHA256=" + "a" * 64 + "\nX_SHA256_ARM64=" + "c" * 64 + "\n")

@@ -220,6 +220,22 @@ honest instead: the plan of the same run, minutes before, decides whether it
 runs; destroys need the approval; and the verification right after it fails
 the run when the result differs from the code.
 
+**The apply guard.** The jobs before the apply may run on the Mac mini
+([runners.md](runners.md)), so the apply trusts none of their verdicts on
+destroys. Terragrunt runs terraform through `src/terragrunt/apply-guard.sh`
+(`TG_TF_PATH`): each `apply` and `destroy` of a unit first saves its plan
+(its output kept out of the apply log, whose check warnings the
+verification reads; only the `Plan:` line shows), `plan-deletes.py` lists
+what it deletes or replaces, and a delete goes through only with
+`DESTROY_ALLOWED=true`: the job `destroy / approved` found the approval, a
+manual run passed `allow-destroy`, or a schedule renews its unit. Otherwise
+the unit fails with `Destroy not approved` and nothing of it is applied.
+Each unit still plans in dependency order right before its apply, so it sees
+the outputs its dependencies just wrote. The deleted units of `select` are
+checked too: each must be gone from the commit and a unit of the base, an
+ancestor of it. And `install-tools.sh` checks a cached terragrunt against
+its checksum, since a cache saved on `main` may come from the Mac mini.
+
 **Verification** runs in the apply job:
 
 1. *Plan again* - the applied units with `-detailed-exitcode`: anything but
