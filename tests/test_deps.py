@@ -389,6 +389,24 @@ class CompleteLocks(unittest.TestCase):
         self.assertEqual(plan.changes, [("azure/azapi (`.terraform.lock.hcl`, 1 units): all platforms",
                                          "2.12.0", "2.12.0", None)])
 
+    def test_three_h1_without_linux_arm64_completed(self):
+        lock = ('provider "registry.terraform.io/azure/azapi" {\n  version     = "2.12.0"\n'
+                '  constraints = "2.12.0"\n  hashes = [\n    "h1:amd64mac=",\n    "h1:mac=",\n'
+                '    "h1:old=",\n    "zh:old",\n  ]\n}\n')
+        plan, originals = deps.Plan("iac-x"), {}
+        deps.plan_locks(plan, {"a/.terraform.lock.hcl": lock}.get, ["a/.terraform.lock.hcl"], self.FakeUp(), originals)
+        out = plan.changed(originals)["a/.terraform.lock.hcl"]
+        self.assertIn('    "h1:amd64mac=",\n    "h1:arm=",\n    "h1:mac=",\n    "h1:old=",\n    "zh:old",\n', out)
+
+    def test_complete_block_untouched(self):
+        lock = ('provider "registry.terraform.io/azure/azapi" {\n  version     = "2.12.0"\n'
+                '  constraints = "2.12.0"\n  hashes = [\n    "h1:arm=",\n    "h1:mac=",\n'
+                '    "h1:old=",\n    "zh:old",\n  ]\n}\n')
+        plan, originals = deps.Plan("iac-x"), {}
+        deps.plan_locks(plan, {"a/.terraform.lock.hcl": lock}.get, ["a/.terraform.lock.hcl"], self.FakeUp(), originals)
+        self.assertEqual(plan.changed(originals), {})
+        self.assertEqual(plan.changes, [])
+
     def test_completed_without_a_provider_bump(self):
         class Up(self.FakeUp):
             token = "t"
