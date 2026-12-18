@@ -300,6 +300,29 @@ class Locks(unittest.TestCase):
         self.assertEqual(deps.dirhash(buf.getvalue()), want)
 
 
+class UpstreamReleases(unittest.TestCase):
+    def test_ip_allow_list_retried_without_token(self):
+        from unittest import mock
+        calls = []
+
+        def request(method, url, token=""):
+            calls.append(token)
+            if token:
+                raise deps.gh.ApiError("GET x: 403 Forbidden ... has an IP allow list enabled ...")
+            return [{"tag_name": "v1.2.3", "published_at": "2026-12-01T00:00:00Z", "assets": []}]
+
+        with mock.patch.object(deps.gh, "request", side_effect=request):
+            out = deps.Upstream("t").github("aquasecurity/trivy")
+        self.assertEqual(calls, ["t", ""])
+        self.assertEqual(out[0]["version"], "1.2.3")
+
+    def test_other_errors_raised(self):
+        from unittest import mock
+        with mock.patch.object(deps.gh, "request", side_effect=deps.gh.ApiError("GET x: 401 Unauthorized")):
+            with self.assertRaises(deps.gh.ApiError):
+                deps.Upstream("t").github("aquasecurity/trivy")
+
+
 class ModulesRef(unittest.TestCase):
     def test_read_and_set(self):
         text = 'locals {\n  modules     = "git::ssh://x"\n  modules_ref = "v8.0.0"\n}\n'
@@ -365,6 +388,22 @@ class CompleteLocks(unittest.TestCase):
         self.assertEqual(len(plan.notes), 1)
         self.assertEqual(plan.changes, [("azure/azapi (`.terraform.lock.hcl`, 1 units): all platforms",
                                          "2.12.0", "2.12.0", None)])
+
+    def test_completed_without_a_provider_bump(self):
+        class Up(self.FakeUp):
+            token = "t"
+
+            def tool(self, name):
+                return []
+
+            def provider(self, source):
+                return []
+
+        files = {"account.hcl": 'locals {\n  versions = {\n    azapi = "2.12.0"\n  }\n}\n',
+                 "_common/templates/versions.tf.tmpl": 'azapi = { source = "azure/azapi" }',
+                 "infrastructure/a/.terraform.lock.hcl": LOCK}
+        plan, originals = deps.plan_repo("iac-x", files.get, "tools", Up(), NOW, tree=lambda: list(files))
+        self.assertIn('"h1:arm="', plan.changed(originals)["infrastructure/a/.terraform.lock.hcl"])
 
     def test_lock_blocks(self):
         self.assertEqual(deps.lock_blocks(LOCK), [("azure/azapi", "2.12.0", ["h1:old=", "zh:old"]),

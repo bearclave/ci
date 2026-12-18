@@ -304,8 +304,16 @@ class Upstream:
 
     def github(self, repo: str) -> list:
         def fetch():
+            path = f"/repos/{repo}/releases?per_page=100"
+            try:
+                releases = gh.request("GET", path, self.token)
+            except gh.ApiError as e:
+                # An owner with an IP allow list refuses tokens from elsewhere; its public releases need none.
+                if "IP allow list" not in str(e):
+                    raise
+                releases = gh.request("GET", path)
             out = []
-            for r in gh.request("GET", f"/repos/{repo}/releases?per_page=100", self.token):
+            for r in releases:
                 if r.get("draft") or r.get("prerelease") or not r.get("published_at"):
                     continue
                 out.append({"version": r["tag_name"].lstrip("v"), "tag": r["tag_name"],
@@ -607,7 +615,8 @@ def plan_repo(repo: str, read, scope: str, up: Upstream, now, list_files=None, t
                 plan_providers(plan, path, text, sources, up, now)
         paths = tree() if tree else []
         locks = [p for p in paths if p.split("/")[-1] == LOCK_FILE]
-        if plan.providers and locks:
+        # Also without a bump: the blocks that lack a platform are completed.
+        if locks:
             plan_locks(plan, read, locks, up, originals)
         account = load("account.hcl")
         if account and repo != MODULES_REPOSITORY:

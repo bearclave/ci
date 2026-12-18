@@ -60,8 +60,10 @@ def request(method: str, url: str, token: str = "", payload=None, accept: str = 
         except urllib.error.HTTPError as e:
             if e.code == 404:
                 raise NotFound(url) from None
-            if e.code >= 500 and attempt < 2:
-                time.sleep(5 * (attempt + 1))
+            if (e.code >= 500 or e.code == 429) and attempt < 2:
+                # A rate limit (the Terraform Registry answers 429) says how long to wait, or not.
+                wait = e.headers.get("Retry-After", "") if e.code == 429 else ""
+                time.sleep(min(int(wait), 60) if wait.isdigit() else 15 * (attempt + 1))
                 continue
             raise ApiError(f"{method} {url}: {e.code} {e.reason} {e.read().decode(errors='replace')[:500]}") from None
         except urllib.error.URLError as e:
