@@ -228,7 +228,8 @@ destroys. Terragrunt runs terraform through `src/terragrunt/apply-guard.sh`
 verification reads; only the `Plan:` line shows), `plan-deletes.py` lists
 what it deletes or replaces, and a delete goes through only with
 `DESTROY_ALLOWED=true`: the job `destroy / approved` found the approval, a
-manual run passed `allow-destroy`, or a schedule renews its unit. Otherwise
+manual run passed `allow-destroy`, or a schedule renews its unit in a
+repository whose plan does not run on the Mac mini (`iac-home`). Otherwise
 the unit fails with `Destroy not approved` and nothing of it is applied.
 Each unit still plans in dependency order right before its apply, so it sees
 the outputs its dependencies just wrote. The deleted units of `select` are

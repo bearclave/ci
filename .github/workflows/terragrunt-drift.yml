@@ -3009,7 +3009,7 @@ jobs:
           set -euo pipefail
           case "$(uname -m)" in
             x86_64) arch=amd64 gh_sum=$GH_SHA256 yq_sum=$YQ_SHA256 ;;
-            aarch64) arch=arm64 gh_sum=$GH_SHA256_ARM64 yq_sum=$YQ_SHA256_ARM64 ;;
+            aarch64 | arm64) arch=arm64 gh_sum=$GH_SHA256_ARM64 yq_sum=$YQ_SHA256_ARM64 ;;
             *) echo "::error::no gh and yq for $(uname -m)"; exit 1 ;;
           esac
           bin="$RUNNER_TEMP/cli"

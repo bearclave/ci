@@ -42,4 +42,5 @@ if [ -n "$deletes" ] && [ "${DESTROY_ALLOWED:-}" != true ]; then
   echo "::error title=Destroy not approved::$PWD: the apply would delete or replace $(tr '\n' ' ' <<<"$deletes")- not approved (the destroy job, or a manual run with allow-destroy)." >&2
   exit 1
 fi
-exec "$real" apply "${apply_args[@]}" "$dir/plan"
+# Not exec: the trap removes the saved plan, which holds every sensitive value.
+"$real" apply "${apply_args[@]}" "$dir/plan"

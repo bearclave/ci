@@ -252,7 +252,7 @@ jobs:
           set -euo pipefail
           case "$(uname -m)" in
             x86_64) arch=amd64 gh_sum=$GH_SHA256 yq_sum=$YQ_SHA256 ;;
-            aarch64) arch=arm64 gh_sum=$GH_SHA256_ARM64 yq_sum=$YQ_SHA256_ARM64 ;;
+            aarch64 | arm64) arch=arm64 gh_sum=$GH_SHA256_ARM64 yq_sum=$YQ_SHA256_ARM64 ;;
             *) echo "::error::no gh and yq for $(uname -m)"; exit 1 ;;
           esac
           bin="$RUNNER_TEMP/cli"
@@ -5793,7 +5793,7 @@ jobs:
           set -euo pipefail
           case "$(uname -m)" in
             x86_64) arch=amd64 gh_sum=$GH_SHA256 yq_sum=$YQ_SHA256 ;;
-            aarch64) arch=arm64 gh_sum=$GH_SHA256_ARM64 yq_sum=$YQ_SHA256_ARM64 ;;
+            aarch64 | arm64) arch=arm64 gh_sum=$GH_SHA256_ARM64 yq_sum=$YQ_SHA256_ARM64 ;;
             *) echo "::error::no gh and yq for $(uname -m)"; exit 1 ;;
           esac
           bin="$RUNNER_TEMP/cli"
@@ -8255,7 +8255,8 @@ jobs:
             echo "::error title=Destroy not approved::$PWD: the apply would delete or replace $(tr '\n' ' ' <<<"$deletes")- not approved (the destroy job, or a manual run with allow-destroy)." >&2
             exit 1
           fi
-          exec "$real" apply "${apply_args[@]}" "$dir/plan"
+          # Not exec: the trap removes the saved plan, which holds every sensitive value.
+          "$real" apply "${apply_args[@]}" "$dir/plan"
           __CI_EOF__
           cat >"$d/plan-deletes.py" <<'__CI_EOF__'
           #!/usr/bin/env python3
@@ -8435,12 +8436,13 @@ jobs:
       # so the apply trusts none of their verdicts on destroys: terragrunt runs
       # terraform through apply-guard.sh, which saves the plan of every unit and
       # applies a delete or replace only when the destroy job found the approval
-      # (or a manual run allows destroys, or a schedule renews its unit).
+      # (or a manual run allows destroys, or a schedule renews its unit in a
+      # repository whose plan does not run on the Mac mini: iac-home).
       - name: Apply guard
         env:
           ALLOWED: >-
             ${{ inputs.allow-destroy || needs.destroy.outputs.approved == 'true'
-            || github.event_name == 'schedule' }}
+            || (github.event_name == 'schedule' && !contains(fromJSON(vars.RUNNER_MACMINI || '[]'), github.repository)) }}
         run: |
           set -euo pipefail
           {
@@ -8692,7 +8694,7 @@ jobs:
           set -euo pipefail
           case "$(uname -m)" in
             x86_64) arch=amd64 gh_sum=$GH_SHA256 yq_sum=$YQ_SHA256 ;;
-            aarch64) arch=arm64 gh_sum=$GH_SHA256_ARM64 yq_sum=$YQ_SHA256_ARM64 ;;
+            aarch64 | arm64) arch=arm64 gh_sum=$GH_SHA256_ARM64 yq_sum=$YQ_SHA256_ARM64 ;;
             *) echo "::error::no gh and yq for $(uname -m)"; exit 1 ;;
           esac
           bin="$RUNNER_TEMP/cli"

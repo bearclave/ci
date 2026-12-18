@@ -68,7 +68,7 @@ jobs:
               s_gitleaks=$GITLEAKS_SHA256 s_actionlint=$ACTIONLINT_SHA256
               s_zizmor=$ZIZMOR_SHA256 s_shellcheck=$SHELLCHECK_SHA256
               ;;
-            aarch64)
+            aarch64 | arm64)
               gitleaks=arm64 amd64=arm64 rust=aarch64 sc=aarch64
               s_gitleaks=$GITLEAKS_SHA256_ARM64 s_actionlint=$ACTIONLINT_SHA256_ARM64
               s_zizmor=$ZIZMOR_SHA256_ARM64 s_shellcheck=$SHELLCHECK_SHA256_ARM64

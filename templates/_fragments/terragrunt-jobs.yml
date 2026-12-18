@@ -967,12 +967,13 @@ apply:
     # so the apply trusts none of their verdicts on destroys: terragrunt runs
     # terraform through apply-guard.sh, which saves the plan of every unit and
     # applies a delete or replace only when the destroy job found the approval
-    # (or a manual run allows destroys, or a schedule renews its unit).
+    # (or a manual run allows destroys, or a schedule renews its unit in a
+    # repository whose plan does not run on the Mac mini: iac-home).
     - name: Apply guard
       env:
         ALLOWED: >-
           ${{ inputs.allow-destroy || needs.destroy.outputs.approved == 'true'
-          || github.event_name == 'schedule' }}
+          || (github.event_name == 'schedule' && !contains(fromJSON(vars.RUNNER_MACMINI || '[]'), github.repository)) }}
       run: |
         set -euo pipefail
         {

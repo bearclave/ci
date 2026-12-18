@@ -103,6 +103,11 @@ class Guard(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertTrue(self.calls()[-1].startswith("apply -input=false "))
 
+    def test_saved_plan_removed(self):
+        for allowed in ("true", None):
+            self.run_guard({"resource_changes": [change("x.y", "delete")]}, "apply", allowed=allowed)
+            self.assertEqual(list(self.dir.glob("apply-guard.*")), [])
+
     def test_destroy_plans_a_destroy(self):
         r = self.run_guard({"resource_changes": [change("x.y", "delete")]}, "destroy", "-auto-approve")
         self.assertEqual(r.returncode, 1)
