@@ -63,7 +63,7 @@ Nothing else is needed: the workflow sets `ARM_USE_OIDC`, `ARM_TENANT_ID` and
 that plan or apply have `id-token: write`. No secret, certificate or
 PowerShell module is involved. The providers come from the public registry
 like any other: `terraform providers lock -platform=linux_amd64
--platform=darwin_arm64` writes the lock file of a unit, and init in the
+-platform=darwin_arm64 -platform=linux_arm64` writes the lock file of a unit, and init in the
 pipeline (through the provider cache) keeps it unchanged (tried with
 microsoft365wp 0.21.1, exo 0.4.2, scc 0.2.0, msgraph 0.6.0, azuread
 3.10.0). What each identity may do: governance `standards/identities.md`.
@@ -276,7 +276,7 @@ seen.
 
 | Input | Default there | Effect |
 |---|---|---|
-| `network-runner` | `"ubuntu-24.04"` | `runs-on` of plan and apply, as JSON. `iac-home` passes `["self-hosted", "nas"]` with `vpn-script: ""`: both run on the NAS runner in the home network, sign in to Azure themselves and install the Azure CLI (`_fragments/self-hosted-tools.yml`); the other jobs stay on GitHub ([runners.md](runners.md)) |
+| `network-runner` | `"ubuntu-24.04"` | `runs-on` of plan and apply, as JSON. `iac-home` passes `["self-hosted", "nas"]` with `vpn-script: ""`: both run on the NAS runner in the home network, sign in to Azure themselves and install the Azure CLI (`_fragments/self-hosted-tools.yml`); the other jobs stay on GitHub. With the default, the plan of a pull request goes to the Mac mini, as `validate` does, when the organisation variable `RUNNER_MACMINI` names the repository ([runners.md](runners.md)) |
 | `vpn-script` | `home-vpn.sh` | with a GitHub runner, plan and apply join the home network (`up`, `down`) with `src/terragrunt/home-vpn.sh` of ci (a path in the repository still works); one plan job. Empty on the NAS runner |
 | `validate-sign-in` | `true` | validate signs in: the configuration reads the router's password while it is parsed |
 | `renewal-unit` | `infrastructure/router/letsencrypt` | a scheduled run applies that unit when its plan proposes something (the certificate); a change anywhere else is drift and fails the run |

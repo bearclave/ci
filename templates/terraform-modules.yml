@@ -37,7 +37,7 @@ env:
 
 jobs:
   terraform:
-    runs-on: ubuntu-24.04
+    @@include templates/_fragments/pull-request-runner.yml@@
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -75,7 +75,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ env.TOOLS_DIR }}
-          key: tools-${{ runner.os }}-${{ hashFiles('.github/tool-versions.env') }}
+          key: tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.github/tool-versions.env') }}
 
       # Every module declares only a range, so the resolved provider is the
       # newest one that fits. Keyed on the declarations, not on a lock file -
@@ -84,8 +84,8 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ env.TF_PLUGIN_CACHE_DIR }}
-          key: providers-${{ runner.os }}-${{ hashFiles('**/versions.tf') }}
-          restore-keys: providers-${{ runner.os }}-
+          key: providers-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('**/versions.tf') }}
+          restore-keys: providers-${{ runner.os }}-${{ runner.arch }}-
 
       - name: Install tools
         run: |

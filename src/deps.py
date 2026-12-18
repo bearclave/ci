@@ -7,11 +7,14 @@ bearclave-bot (see github_bot.py). Dependabot reads none of these pins, or
 templates/:
 
   tools      NAME_VERSION / NAME_SHA256 in .github/tool-versions.env of every
-             repository, and the security tools in templates/security.yml
+             repository, and the security tools in templates/security.yml;
+             NAME_SHA256_ARM64 for the tools a runner of the Mac mini
+             installs (install-tools.sh), added where it is missing
   providers  the exact versions in `versions = { ... }` of root.hcl or
              account.hcl (Terragrunt repositories), with the provider's
-             block in every .terraform.lock.hcl (hashes of linux_amd64 and
-             darwin_arm64, as `terraform providers lock` writes them);
+             block in every .terraform.lock.hcl (hashes of linux_amd64,
+             darwin_arm64 and linux_arm64, as `terraform providers lock`
+             writes them), and the blocks that lack a platform completed;
              module lower bounds (`>= 5.0`) are only reported
   modules    modules_ref in account.hcl: the newest vX.Y.Z of
              terraform-modules of the same major (no cooldown: our own
@@ -63,11 +66,22 @@ COOLDOWN_DAYS = 7
 GH_DL = "https://github.com"
 # NAME of NAME_VERSION -> where its releases are, and the asset whose sha256
 # is pinned ({v}: the version without the v). No asset: only the version.
+# asset_arm64: the linux arm64 asset, pinned as NAME_SHA256_ARM64 (the Mac
+# mini runner, install-tools.sh). bump False: only the checksums are kept
+# complete, a new version is proposed by hand.
 TOOLS = {
     "TERRAFORM": {"github": "hashicorp/terraform"},
-    "TERRAGRUNT": {"github": "gruntwork-io/terragrunt", "asset": "terragrunt_linux_amd64"},
-    "TRIVY": {"github": "aquasecurity/trivy", "asset": "trivy_{v}_Linux-64bit.tar.gz"},
-    "TFLINT": {"github": "terraform-linters/tflint", "asset": "tflint_linux_amd64.zip"},
+    "TERRAGRUNT": {"github": "gruntwork-io/terragrunt", "asset": "terragrunt_linux_amd64",
+                   "asset_arm64": "terragrunt_linux_arm64"},
+    "TRIVY": {"github": "aquasecurity/trivy", "asset": "trivy_{v}_Linux-64bit.tar.gz",
+              "asset_arm64": "trivy_{v}_Linux-ARM64.tar.gz"},
+    "TFLINT": {"github": "terraform-linters/tflint", "asset": "tflint_linux_amd64.zip",
+               "asset_arm64": "tflint_linux_arm64.zip"},
+    # A new terraform-docs changes the README tables of every module, so its
+    # bump is a pull request of its own with the tables regenerated.
+    "TERRAFORM_DOCS": {"github": "terraform-docs/terraform-docs",
+                       "asset": "terraform-docs-v{v}-linux-amd64.tar.gz",
+                       "asset_arm64": "terraform-docs-v{v}-linux-arm64.tar.gz", "bump": False},
     "GITLEAKS": {"github": "gitleaks/gitleaks", "asset": "gitleaks_{v}_linux_x64.tar.gz"},
     "ACTIONLINT": {"github": "rhysd/actionlint", "asset": "actionlint_{v}_linux_amd64.tar.gz"},
     "ZIZMOR": {"github": "zizmorcore/zizmor", "asset": "zizmor-x86_64-unknown-linux-gnu.tar.gz"},
@@ -82,8 +96,10 @@ PROVIDER_FILES = ("root.hcl", "account.hcl")
 SOURCE_FILES = ("_common/templates/versions.tf.tmpl",)
 CI_TOOL_FILES = ("templates/security.yml",)
 LOCK_FILE = ".terraform.lock.hcl"
-# The platforms whose h1 hash a lock file carries (toolchain.md).
-LOCK_PLATFORMS = (("linux", "amd64"), ("darwin", "arm64"))
+# The platforms whose h1 hash a lock file carries (toolchain.md): GitHub's
+# runners and the NAS, the Mac, the Mac mini runner. Terraform checks a
+# provider from terragrunt's provider cache against the h1 hashes only.
+LOCK_PLATFORMS = (("linux", "amd64"), ("darwin", "arm64"), ("linux", "arm64"))
 MODULES_REPOSITORY = "terraform-modules"
 SCHEMAS = ".github/schemas/"
 
@@ -128,7 +144,7 @@ def pick(current: str, releases: list, now: datetime.datetime, cooldown: int = C
 def tool_pins(text: str) -> dict:
     """{NAME: version} of NAME_VERSION=x (env) or NAME_VERSION: "x" (YAML)."""
     found = {}
-    for m in re.finditer(r'^\s*([A-Z0-9]+)_VERSION\s*[=:]\s*"?([^"\s#]+)"?\s*(?:#.*)?$', text, re.M):
+    for m in re.finditer(r'^\s*([A-Z0-9][A-Z0-9_]*)_VERSION\s*[=:]\s*"?([^"\s#]+)"?\s*(?:#.*)?$', text, re.M):
         found[m.group(1)] = m.group(2)
     return found
 
@@ -142,11 +158,28 @@ def set_value(text: str, key: str, value: str) -> str:
     return new
 
 
-def set_tool(text: str, name: str, version: str, sha256=None) -> str:
+def set_tool(text: str, name: str, version: str, sha256=None, sha256_arm64=None) -> str:
     text = set_value(text, f"{name}_VERSION", version)
     if sha256 is not None:
         text = set_value(text, f"{name}_SHA256", sha256)
+    if sha256_arm64 is not None:
+        text = set_arm64(text, name, sha256_arm64)
     return text
+
+
+def has_key(text: str, key: str) -> bool:
+    return re.search(r'^\s*' + re.escape(key) + r'\s*[=:]', text, re.M) is not None
+
+
+def set_arm64(text: str, name: str, sha256: str) -> str:
+    """text with NAME_SHA256_ARM64 set, added after NAME_SHA256 when missing."""
+    key = f"{name}_SHA256_ARM64"
+    if has_key(text, key):
+        return set_value(text, key, sha256)
+    m = re.search(r'^' + re.escape(name) + r'_SHA256=.*$', text, re.M)
+    if not m:
+        raise KeyError(f"{name}_SHA256")
+    return text[:m.end()] + f"\n{key}={sha256}" + text[m.end():]
 
 
 VERSIONS_BLOCK = re.compile(r"^([ \t]*)versions\s*=\s*\{(.*?)^\1\}", re.M | re.S)
@@ -169,6 +202,15 @@ def set_provider(text: str, name: str, version: str) -> str:
     if n != 1:
         raise KeyError(name)
     return text[:m.start(2)] + new_block + text[m.end(2):]
+
+
+LOCK_BLOCK = re.compile(r'provider "registry\.terraform\.io/([^"]+)" \{\n  version     = "([^"]+)"'
+                        r'.*?\n  hashes = \[\n(.*?)\n  \]\n\}', re.S)
+
+
+def lock_blocks(text: str) -> list:
+    """(source, version, [hashes]) of every provider block of a lock file."""
+    return [(m.group(1), m.group(2), re.findall(r'"([^"]+)"', m.group(3))) for m in LOCK_BLOCK.finditer(text)]
 
 
 def set_lock(text: str, source: str, old: str, new: str, hashes: list) -> str:
@@ -277,10 +319,10 @@ class Upstream:
         spec = TOOLS[name]
         return self.github(spec["github"])
 
-    def sha256(self, name: str, release: dict):
-        """sha256 of the tool's pinned asset in a release; None for a tool
-        that pins no checksum."""
-        asset_name = TOOLS[name].get("asset")
+    def sha256(self, name: str, release: dict, asset: str = "asset"):
+        """sha256 of the tool's pinned asset (or asset_arm64) in a release;
+        None for a tool that pins no checksum."""
+        asset_name = TOOLS[name].get(asset)
         if not asset_name:
             return None
         want = asset_name.format(v=release["version"])
@@ -357,14 +399,26 @@ def plan_tools(plan: Plan, path: str, text: str, up: Upstream, now) -> None:
         if name not in TOOLS:
             plan.notes.append(f"`{name}` in `{path}`: not a known tool, not checked")
             continue
+        spec = TOOLS[name]
+        # The arm64 checksum where the file pins the amd64 one in env form.
+        arm64 = "asset_arm64" in spec and re.search(r'^' + name + r'_SHA256=', text, re.M) is not None
         try:
-            same, major = pick(current, up.tool(name), now)
+            releases = up.tool(name)
+            same, major = pick(current, releases, now) if spec.get("bump", True) else (None, None)
             if major:
                 plan.majors.append((f"{name} (`{path}`)", current, major["version"], major.get("url")))
             if same:
                 sha = up.sha256(name, same)
-                plan.edit(path, text, lambda t, n=name, v=same["version"], s=sha: set_tool(t, n, v, s))
+                sha_arm64 = up.sha256(name, same, "asset_arm64") if arm64 else None
+                plan.edit(path, text, lambda t, n=name, v=same["version"], s=sha, a=sha_arm64: set_tool(t, n, v, s, a))
                 plan.changes.append((f"{name} (`{path}`)", current, same["version"], same.get("url")))
+            elif arm64 and not has_key(text, f"{name}_SHA256_ARM64"):
+                release = next((r for r in releases if r["version"] == current), None)
+                if release is None:
+                    raise LookupError(f"no release {current}")
+                sha_arm64 = up.sha256(name, release, "asset_arm64")
+                plan.edit(path, text, lambda t, n=name, a=sha_arm64: set_arm64(t, n, a))
+                plan.changes.append((f"{name} arm64 checksum (`{path}`)", current, current, release.get("url")))
         except (gh.ApiError, gh.NotFound, LookupError, KeyError) as e:
             plan.notes.append(f"`{name}` in `{path}`: not checked ({e})")
 
@@ -407,6 +461,31 @@ def plan_locks(plan: Plan, read, lock_paths: list, up: Upstream, originals: dict
                 count += 1
         if count:
             plan.changes.append((f"{source} (`{LOCK_FILE}`, {count} units)", old, new, None))
+    # A block with fewer h1 hashes than LOCK_PLATFORMS gets those of every
+    # platform, when they include the ones it has (else it is left alone).
+    completed = {}
+    for path in lock_paths:
+        text = plan.files.get(path, read(path))
+        if text is None:
+            continue
+        for source, version, hashes in lock_blocks(text):
+            if sum(h.startswith("h1:") for h in hashes) >= len(LOCK_PLATFORMS):
+                continue
+            try:
+                full = up.lock_hashes(source, version)
+            except (gh.ApiError, gh.NotFound, LookupError, KeyError, ValueError) as e:
+                plan.notes.append(f"lock files of `{source}` {version}: not completed ({e})")
+                continue
+            if not set(hashes) <= set(full):
+                plan.notes.append(f"`{path}`: `{source}` {version} has hashes the Registry does not serve; not completed")
+                continue
+            originals.setdefault(path, read(path))
+            text = set_lock(text, source, version, version, full)
+            plan.files[path] = text
+            completed.setdefault((source, version), 0)
+            completed[(source, version)] += 1
+    for (source, version), count in sorted(completed.items()):
+        plan.changes.append((f"{source} (`{LOCK_FILE}`, {count} units): all platforms", version, version, None))
 
 
 def plan_modules(plan: Plan, read, path: str, text: str, schema_paths: list, up: Upstream,

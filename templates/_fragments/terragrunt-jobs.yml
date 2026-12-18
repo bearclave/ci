@@ -140,7 +140,7 @@ select:
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ env.TOOLS_DIR }}
-        key: tools-${{ runner.os }}-${{ hashFiles('.github/tool-versions.env') }}
+        key: tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.github/tool-versions.env') }}
 
     - name: Install terragrunt
       if: steps.diff.outputs.relevant != 'false'
@@ -287,7 +287,7 @@ select:
 validate:
   needs: select
   if: ${{ !cancelled() && needs.select.result == 'success' && needs.select.outputs.relevant != 'false' }}
-  runs-on: ubuntu-24.04
+  @@include templates/_fragments/pull-request-runner.yml@@
   timeout-minutes: 15
   permissions:
     contents: read
@@ -314,17 +314,19 @@ validate:
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ env.TOOLS_DIR }}
-        key: tools-${{ runner.os }}-${{ hashFiles('.github/tool-versions.env') }}
+        key: tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.github/tool-versions.env') }}
 
     - name: Restore provider cache
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ github.workspace }}/.tgproviders
-        key: providers-${{ runner.os }}-${{ hashFiles('account.hcl', '_common/templates/versions*.tf.tmpl') }}
-        restore-keys: providers-${{ runner.os }}-
+        key: providers-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('account.hcl', '_common/templates/versions*.tf.tmpl') }}
+        restore-keys: providers-${{ runner.os }}-${{ runner.arch }}-
 
     - name: Install terragrunt
       run: install-tools.sh terragrunt
+
+    @@include templates/_fragments/self-hosted-tools.yml@@
 
     - name: Sign in to Azure
       if: inputs.validate-sign-in
@@ -415,7 +417,7 @@ validate:
         for u in "${units[@]}"; do
           if printf '%s\n' "${excluded[@]}" | grep -qxF -- "$u"; then continue; fi
           if ! git ls-files --error-unmatch -- "$u/.terraform.lock.hcl" >/dev/null 2>&1; then
-            echo "::$level file=$u/terragrunt.hcl,title=Lock file::$u has no committed .terraform.lock.hcl. Run 'terragrunt run -- providers lock -platform=linux_amd64 -platform=darwin_arm64' in $u and commit the file."
+            echo "::$level file=$u/terragrunt.hcl,title=Lock file::$u has no committed .terraform.lock.hcl. Run 'terragrunt run -- providers lock -platform=linux_amd64 -platform=darwin_arm64 -platform=linux_arm64' in $u and commit the file."
             missing=$((missing + 1))
           fi
         done
@@ -424,7 +426,7 @@ validate:
         if [ -n "$changed" ]; then
           git diff -- '*.terraform.lock.hcl'
           while IFS= read -r f; do
-            echo "::error file=$f,title=Lock file::$f does not match the providers terraform init chose (diff above). Run 'terragrunt run -- providers lock -platform=linux_amd64 -platform=darwin_arm64' in $(dirname "$f") and commit the file."
+            echo "::error file=$f,title=Lock file::$f does not match the providers terraform init chose (diff above). Run 'terragrunt run -- providers lock -platform=linux_amd64 -platform=darwin_arm64 -platform=linux_arm64' in $(dirname "$f") and commit the file."
           done <<<"$changed"
           rc=1
         fi
@@ -442,10 +444,17 @@ plan-shard:
     ${{ !cancelled() && needs.select.result == 'success' && needs.select.outputs.relevant != 'false'
     && needs.select.outputs.shards != '[]' }}
   # The jobs that reach the managed resources (plan shares, apply) run where
-  # those are reachable: a GitHub runner, or the NAS runner on the home
-  # network for iac-home (network-runner, docs/runners.md). The other jobs
-  # stay on GitHub.
-  runs-on: ${{ fromJSON(inputs.network-runner) }}
+  # those are reachable: the NAS runner on the home network for iac-home
+  # (network-runner, docs/runners.md); with the default network-runner the
+  # runner of a pull request job (_fragments/pull-request-runner.yml: the
+  # Mac mini for the repositories of RUNNER_MACMINI, else GitHub). The plan
+  # on main stays on GitHub: the apply goes by its verdict.
+  runs-on: >-
+    ${{ inputs.network-runner == '"ubuntu-24.04"'
+    && (github.event_name == 'pull_request' && github.event.repository.private
+        && contains(fromJSON(vars.RUNNER_MACMINI || '[]'), github.event.repository.name)
+        && fromJSON('["self-hosted", "macmini"]') || 'ubuntu-24.04')
+    || fromJSON(inputs.network-runner) }}
   timeout-minutes: 20
   strategy:
     fail-fast: false
@@ -493,7 +502,7 @@ plan-shard:
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ env.TOOLS_DIR }}
-        key: tools-${{ runner.os }}-${{ hashFiles('.github/tool-versions.env') }}
+        key: tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.github/tool-versions.env') }}
 
     # Without a shared cache each of the fifty units downloads its own copies
     # of the providers and the runner runs out of both disk and time.
@@ -501,8 +510,8 @@ plan-shard:
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ github.workspace }}/.tgproviders
-        key: providers-${{ runner.os }}-${{ hashFiles('account.hcl', '_common/templates/versions*.tf.tmpl') }}
-        restore-keys: providers-${{ runner.os }}-
+        key: providers-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('account.hcl', '_common/templates/versions*.tf.tmpl') }}
+        restore-keys: providers-${{ runner.os }}-${{ runner.arch }}-
 
     - name: Install terragrunt and trivy
       run: install-tools.sh terragrunt trivy
@@ -910,14 +919,14 @@ apply:
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ env.TOOLS_DIR }}
-        key: tools-${{ runner.os }}-${{ hashFiles('.github/tool-versions.env') }}
+        key: tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.github/tool-versions.env') }}
 
     - name: Restore provider cache
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ github.workspace }}/.tgproviders
-        key: providers-${{ runner.os }}-${{ hashFiles('account.hcl', '_common/templates/versions*.tf.tmpl') }}
-        restore-keys: providers-${{ runner.os }}-
+        key: providers-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('account.hcl', '_common/templates/versions*.tf.tmpl') }}
+        restore-keys: providers-${{ runner.os }}-${{ runner.arch }}-
 
     - name: Install terragrunt
       run: install-tools.sh terragrunt
