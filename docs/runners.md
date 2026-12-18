@@ -65,10 +65,11 @@ runs there is treated as untrusted by everything that writes:
   `destroy / approved` found on GitHub (or `allow-destroy`, or the renewal
   of a schedule). The plan job's `has_destroys` and the deleted units of
   `select` no longer decide it ([terragrunt.md](terragrunt.md#apply)).
-- **The apply checks its inputs.** The deleted units must be gone from the
-  commit and units of an ancestor; a cached terragrunt is checked against
-  its checksum; a provider from the cache against the `h1` hashes of the
-  lock file.
+- **The apply checks its inputs and restores no cache.** The base of the
+  deleted units is worked out again on GitHub, and each unit must be gone
+  from the commit and a unit of that base. A cache saved on `main` may come
+  from the Mac mini, so the apply downloads terragrunt and the providers
+  itself.
 - **The approval stays on GitHub.** The gates (with the check "Destroys
   approved after the plan") and `destroy / approved` run on GitHub.
 - **No job with a write identity.** The jobs on the Mac mini sign in, where

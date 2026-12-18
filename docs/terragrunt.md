@@ -233,9 +233,11 @@ repository whose plan does not run on the Mac mini (`iac-home`). Otherwise
 the unit fails with `Destroy not approved` and nothing of it is applied.
 Each unit still plans in dependency order right before its apply, so it sees
 the outputs its dependencies just wrote. The deleted units of `select` are
-checked too: each must be gone from the commit and a unit of the base, an
-ancestor of it. And `install-tools.sh` checks a cached terragrunt against
-its checksum, since a cache saved on `main` may come from the Mac mini.
+checked too: their base must be the one `base-commit.py` gives the apply job
+itself, and each unit gone from the commit and a unit of that base. And the
+apply restores no cache: one saved on `main` may come from the Mac mini, and
+whatever it holds would run with the identity that writes; terragrunt is
+downloaded and checked, the providers come from the Registry.
 
 **Verification** runs in the apply job:
 

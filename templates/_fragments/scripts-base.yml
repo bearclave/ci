@@ -1,0 +1,9 @@
+# base-commit.py for the apply job (terragrunt-jobs.yml), which works out the
+# base of the deleted units itself instead of taking select's.
+- name: Base commit script
+  run: |
+    d="$RUNNER_TEMP/ci"
+    cat >"$d/base-commit.py" <<'__CI_EOF__'
+    @@include src/terragrunt/base-commit.py@@
+    __CI_EOF__
+    chmod +x "$d/base-commit.py"

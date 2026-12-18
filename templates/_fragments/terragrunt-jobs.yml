@@ -892,6 +892,8 @@ apply:
   permissions:
     contents: read
     id-token: write
+    # base-commit.py: the base of the deleted units, from the runs of main.
+    actions: read
   outputs:
     verification: ${{ steps.verify.outputs.result }}
     started: ${{ steps.window.outputs.epoch }}
@@ -917,6 +919,8 @@ apply:
 
     @@include templates/_fragments/scripts-apply.yml@@
 
+    @@include templates/_fragments/scripts-base.yml@@
+
     - name: Tool versions
       id: versions
       run: grep '^TERRAFORM_VERSION=' .github/tool-versions.env >>"$GITHUB_OUTPUT"
@@ -926,19 +930,10 @@ apply:
         terraform_version: ${{ steps.versions.outputs.TERRAFORM_VERSION }}
         terraform_wrapper: false
 
-    - name: Restore tools
-      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-      with:
-        path: ${{ env.TOOLS_DIR }}
-        key: tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.github/tool-versions.env') }}
-
-    - name: Restore provider cache
-      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-      with:
-        path: ${{ github.workspace }}/.tgproviders
-        key: providers-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('account.hcl', '_common/templates/versions*.tf.tmpl') }}
-        restore-keys: providers-${{ runner.os }}-${{ runner.arch }}-
-
+    # No cache here: one saved on main may come from the Mac mini
+    # (docs/runners.md), and what it holds would run with the identity that
+    # writes. Terragrunt is downloaded and checked, the providers come from
+    # the Registry through terragrunt's provider cache of this job.
     - name: Install terragrunt
       run: install-tools.sh terragrunt
 
@@ -1000,6 +995,7 @@ apply:
         TG_PROVIDER_CACHE_DIR: ${{ github.workspace }}/.tgproviders
         TG_SOURCE_MAP: git::https://github.com/${{ env.MODULES_REPO }}=${{ env.MODULES_DIR }}
         SELECTION: ${{ steps.target.outputs.selection }}
+        GH_TOKEN: ${{ github.token }}
       run: |
         set -euo pipefail
         mapfile -t deleted < <(jq -r '.deleted[]' <<<"$SELECTION")
@@ -1008,9 +1004,15 @@ apply:
           exit 0
         fi
         mkdir -p "$TG_PROVIDER_CACHE_DIR"
-        # The list comes from the select job: each unit must be gone from
-        # this commit and a unit of the base, an ancestor of it.
-        base=$(jq -r .base <<<"$SELECTION")
+        # The list comes from the select job, which may run on the Mac mini:
+        # its base must be the one GitHub gives here, and each unit gone from
+        # this commit and a unit of that base, an ancestor of it.
+        wf=${GITHUB_WORKFLOW_REF%@*}; wf=${wf##*/}
+        base=$(base-commit.py "$GITHUB_REPOSITORY" "$wf") || base=""
+        if [ -z "$base" ] || [ "$base" != "$(jq -r .base <<<"$SELECTION")" ]; then
+          echo "::error::the base of the deleted units is not the last applied commit of main (${base:-none found}); nothing destroyed"
+          exit 1
+        fi
         if ! git merge-base --is-ancestor "$base" HEAD; then
           echo "::error::the base $base of the deleted units is not an ancestor of $GITHUB_SHA"
           exit 1
