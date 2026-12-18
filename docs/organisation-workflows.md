@@ -77,6 +77,13 @@ GH_TOKEN=$(gh auth token) python3 src/housekeeping.py --repo bearclave/ci --dry-
 
 ## bot-gh
 
+For `bot-gh pr create` in a Bearclave IaC repository, push the branch
+first. The wrapper reads its `account.hcl` and verifies the module tag
+on GitHub using the local gh account before obtaining the App token.
+Use `--head` for a branch other than the current one. Wait for the
+release job before retrying a missing tag. The shared PR check also
+rejects an empty file list after a branch update.
+
 `tools/bot-gh.py` runs `gh` as `bearclave-bot` on the owner's machine, so
 that the agents' pull requests are not the owner's own and he can approve
 them. The commits stay the owner's and signed: push the branch with git, then

@@ -156,6 +156,8 @@ def main() -> int:
     except RuntimeError:
         pass  # no .gitattributes
     files = json.loads(gh("api", "--paginate", "--slurp", f"repos/{repo}/pulls/{number}/files?per_page=100"))
+    if not any(files):
+        problems.append("The pull request has no changed files. Check its branch after updating the base.")
     lines = sum(f["additions"] + f["deletions"] for page in files for f in page if counted(f["filename"], patterns))
 
     have = {x for x in os.environ.get("PR_LABELS", "").split(",") if x}

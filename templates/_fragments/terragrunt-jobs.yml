@@ -539,6 +539,7 @@ plan-shard:
     # sensitive values in clear text: it stays in the runner's temp and is
     # never uploaded.
     - name: Plan
+      id: shard-plan
       env:
         TG_PROVIDER_CACHE: "1"
         TG_PROVIDER_CACHE_DIR: ${{ github.workspace }}/.tgproviders
@@ -580,7 +581,7 @@ plan-shard:
     # A unit that moved with its state plans no create and no destroy;
     # one would mean the state did not come along.
     - name: Moved units keep their state
-      if: always()
+      if: always() && steps.shard-plan.outcome != 'skipped' && steps.shard-plan.outcome != ''
       env:
         SELECTION: ${{ needs.select.outputs.selection }}
         PLAN_JSON: ${{ runner.temp }}/plan-json
@@ -596,7 +597,7 @@ plan-shard:
     # until the findings are passed on for the comment.
     - name: Security findings in the plan
       id: trivy
-      if: always()
+      if: always() && steps.shard-plan.outcome != 'skipped' && steps.shard-plan.outcome != ''
       env:
         PLAN_JSON: ${{ runner.temp }}/plan-json
       run: |
@@ -611,7 +612,7 @@ plan-shard:
     # What the comment shows of this share - the tables from the JSON plans
     # and the trivy findings - and the plan output, for the plan job.
     - name: Hand over the plan
-      if: always()
+      if: always() && steps.shard-plan.outcome != 'skipped' && steps.shard-plan.outcome != ''
       env:
         PLAN_JSON: ${{ runner.temp }}/plan-json
         INDEX: ${{ matrix.shard.index }}
@@ -624,7 +625,7 @@ plan-shard:
         cp plan.txt "part/plan-$INDEX.txt"
 
     - name: Upload the share
-      if: always()
+      if: always() && steps.shard-plan.outcome != 'skipped' && steps.shard-plan.outcome != ''
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
         name: plan-part-${{ github.run_id }}-${{ matrix.shard.index }}
