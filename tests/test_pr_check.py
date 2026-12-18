@@ -101,6 +101,13 @@ class BotTest(unittest.TestCase):
 
 
 class PersonTest(unittest.TestCase):
+    def test_empty_diff_fails_but_rename_passes(self):
+        for page, expected in [([], 1), ([{"filename": "new", "additions": 0, "deletions": 0}], 0)]:
+            with mock.patch(__name__ + ".fake_gh", return_value=json.dumps([page])):
+                code, _ = run("person", "fix: keep the change", "fix/test")
+                self.assertEqual(code, expected)
+
+
     def test_long_title_of_a_person_fails(self):
         code, out = run("matej-hrabalek", LONG, "deps/bump-upload-artifact")
         self.assertEqual(code, 1)
