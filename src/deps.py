@@ -477,24 +477,26 @@ def plan_locks(plan: Plan, read, lock_paths: list, up: Upstream, originals: dict
                 count += 1
         if count:
             plan.changes.append((f"{source} (`{LOCK_FILE}`, {count} units)", old, new, None))
-    # A block with fewer h1 hashes than LOCK_PLATFORMS gets those of every
-    # platform, when they include the ones it has (else it is left alone).
+    # A block that lacks the h1 hash of a platform of LOCK_PLATFORMS gets it,
+    # when its zh hashes are the Registry's (the same release); the hashes it
+    # has stay, those of another platform too.
     completed = {}
     for path in lock_paths:
         text = plan.files.get(path, read(path))
         if text is None:
             continue
         for source, version, hashes in lock_blocks(text):
-            if sum(h.startswith("h1:") for h in hashes) >= len(LOCK_PLATFORMS):
-                continue
             try:
                 full = up.lock_hashes(source, version)
             except (gh.ApiError, gh.NotFound, LookupError, KeyError, ValueError) as e:
                 plan.notes.append(f"lock files of `{source}` {version}: not completed ({e})")
                 continue
-            if not set(hashes) <= set(full):
+            if {h for h in full if h.startswith("h1:")} <= set(hashes):
+                continue
+            if not {h for h in hashes if h.startswith("zh:")} <= set(full):
                 plan.notes.append(f"`{path}`: `{source}` {version} has hashes the Registry does not serve; not completed")
                 continue
+            full = sorted(set(hashes) | set(full))
             originals.setdefault(path, read(path))
             text = set_lock(text, source, version, version, full)
             plan.files[path] = text
