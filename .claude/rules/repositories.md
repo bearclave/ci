@@ -16,11 +16,13 @@ prefixes `iac-`, `app-` and `dev-` only name the subject.
 | `bearclave-infrastructure` | infrastructure as code applied by a pipeline, its modules and the shared pipelines | `terraform-modules`, `ci`, `iac-azure`, `iac-github`, `iac-home`, `iac-identity`, `iac-conditional-access`, `iac-intune`, `iac-exchange`, `iac-purview`, `iac-sentinel`, `terraform-provider-scc` |
 | `bearclave-knowhow` | how the organisation works: standards, know-how, tools, catalogues | `knowhow`, `governance`, `vs-code-extensions`, `office-templates`, `.github`, `content-sentinel` |
 | `applications` | applications and websites | `app-home`, `app-nas`, `app-web-bearclave`, `app-web-matejhrabalek`, `app-web-matejkamila` |
+| `soctrine` | the Soctrine product: its application, website and knowledge | `app-soctrine`, `app-web-soctrine`, `soctrine-knowledge` |
 | `dev-infrastructure` | a place to try things: empty twins of the infrastructure repositories and test repositories | `dev-terraform-modules`, `dev-ci`, every test repository `dev-*` |
 
 Archived repositories need no group and are skipped by the tools. A customer
 project inside `bearclave` gets its own group value
-(`<customer>-infrastructure`, [customers.md](https://github.com/bearclave/governance/blob/main/standards/customers.md)).
+(`<customer>-infrastructure`, [customers.md](https://github.com/bearclave/governance/blob/main/standards/customers.md)), and so does an
+own product (`soctrine`).
 
 Name: `<subject>`, optionally with the prefix `iac-` (configuration applied by
 a pipeline), `app-` (an application) or `dev-` (a test twin in
@@ -62,8 +64,8 @@ Set on every repository in `bearclave/iac-github`; the rulesets target them.
 
 | Property | Values | Drives |
 |---|---|---|
-| `group` | `bearclave-infrastructure`, `bearclave-knowhow`, `applications`, `dev-infrastructure` | grouping, Project, topic, local folder |
-| `pipeline` | `terragrunt`, `terragrunt-home`, `terraform-modules`, `static-web-app`, `container`, `checks`, `ci` | which shared workflow `ci.yml` calls, which checks are required |
+| `group` | `bearclave-infrastructure`, `bearclave-knowhow`, `applications`, `soctrine`, `dev-infrastructure` | grouping, Project, topic, local folder |
+| `pipeline` | `terragrunt`, `terragrunt-home`, `terraform-modules`, `static-web-app`, `container`, `container-app`, `checks`, `ci` | which shared workflow `ci.yml` calls, which checks are required |
 | `entity` | `sro`, `osvc`, `shared` | whose the repository is (Bearclave s.r.o., the sole trader, both) |
 | `touches-production` | `true`, `false` | branch up to date before merge, `/security-review` |
 | `direct-commit` | `true`, `false` | `true` only for repositories written straight to `main` (no pull request) |
@@ -87,7 +89,7 @@ Where everything else goes - root files, `.github/`, the folder vocabulary,
 | `.github/SECURITY.md` | managed | how to report a weakness |
 | `.github/ISSUE_TEMPLATE/`, `.github/pull_request_template.md` | managed | the issue forms and the pull request description |
 | `.github/markdownlint.yaml` | repository | only where a markdownlint rule differs from `ci`, each with a comment why ([documentation.md](https://github.com/bearclave/governance/blob/main/standards/documentation.md#markdown)) |
-| `.github/dependabot.yml` | repository | only with npm, uv or Docker packages: from [templates/dependabot.yml](https://github.com/bearclave/governance/blob/main/standards/templates/dependabot.yml), the repository's ecosystems only |
+| `.github/dependabot.yml` | repository | only with npm, uv, Go or Docker dependencies: from [templates/dependabot.yml](https://github.com/bearclave/governance/blob/main/standards/templates/dependabot.yml), the repository's ecosystems only |
 | `.github/release.yml` | managed | release note categories |
 | `.github/tool-versions.env` | repository | pinned tools with sha256, where the pipeline installs any ([toolchain.md](https://github.com/bearclave/governance/blob/main/standards/toolchain.md)) |
 | `.github/conventions.yaml` | repository | conventions rules, layout exceptions - where there are any |

@@ -16,7 +16,7 @@ Only what something reads from the root by itself:
 | Git and GitHub | `README.md`, `.gitignore`, `.gitattributes`, `.editorconfig`, `LICENSE` (only where the code is handed over) |
 | Ecosystem manifests | `package.json` + lock, `pyproject.toml` + `uv.lock`, `Dockerfile`, `.dockerignore` |
 | Terragrunt context | `root.hcl`, `account.hcl` (terragrunt pipelines) |
-| Tools that look in the root | `.gitleaks.toml`, `.tflint.hcl`, `eslint.config.mjs`, `.mcp.json` (Claude Code) |
+| Tools that look in the root | `.gitleaks.toml`, `.tflint.hcl`, `eslint.config.mjs`, `tsconfig.json`, `.mcp.json` (Claude Code) |
 | Folders | the vocabulary below and the content folders of the pipeline |
 
 Everything else goes into a folder. A config that only the pipeline reads
@@ -75,6 +75,9 @@ Content folders of a pipeline:
 | `terraform-modules` | `modules/`, one folder per platform below it (`modules/azure/`, `modules/entra/`, ...) |
 | `static-web-app` | `api/` (the Functions folder of the site) |
 | `ci` | `templates/` |
+
+A `container-app` repository has `package.json` and `src/` in the root
+(`required` in `layout.yaml`).
 
 A script belongs in `tools/` only when it serves this repository. Logic
 that the pipelines of several repositories run lives in `bearclave/ci`

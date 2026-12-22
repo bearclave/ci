@@ -44,6 +44,10 @@ with a release effect, like any other release ([Releasing](#releasing)).
   `modules_ref` is raised by the quarterly `deps` pull request or by the pull
   request that needs the module change.
 
+Before opening a consumer pull request, wait for the module release job
+to finish and verify the tag exists on the remote. A predicted version
+or a merged module pull request alone cannot satisfy checkout.
+
 ## Version numbers
 
 [Semantic Versioning 2.0](https://semver.org/): `vMAJOR.MINOR.PATCH`, always

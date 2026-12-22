@@ -37,6 +37,7 @@ common:
     - Dockerfile
     - package.json
     - package-lock.json
+    - tsconfig.json
     - pyproject.toml
     - uv.lock
   # The folder vocabulary (layout.md#folders).
@@ -103,6 +104,10 @@ pipelines:
     # api/ is the Functions folder the Static Web App deploys.
     folders: [api]
   container: {}
+  # A TypeScript application on Azure Container Apps: its npm scripts are
+  # what the pipeline runs, its code is in src/.
+  container-app:
+    required: [package.json, src]
   checks: {}
   ci:
     # The workflow templates build.py writes .github/workflows/ from.

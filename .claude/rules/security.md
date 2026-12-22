@@ -79,17 +79,33 @@
   zizmor and actionlint check this on every pull request.
 - No `pull_request_target`; `runs-on: ubuntu-24.04`, set only in the
   shared workflows of `ci`.
-- **Self-hosted runners only on the NAS, only for what needs the home
-  network.** One runner group, `nas`, of `iac-home`, `app-home` and
-  `app-nas`; the organisation allows self-hosted runners in those three and
-  no other (`iac-github`). The jobs that run there are named in `ci`
-  (`docs/runners.md`): the plan and apply of `iac-home`, the deployments of
-  `app-home`; security scans, pull request checks and builds stay on GitHub.
-  The runner is ephemeral (one job, a fresh container of the official image,
-  registered just in time), has no Docker socket and no secret of its own;
-  the key of the GitHub App that registers it stays with the launcher on the
-  NAS. Never on a public repository, never for a repository whose branches
-  anyone but the owner and `bearclave-bot` can push.
+- **Self-hosted runners only at home, in two runner groups**
+  (`iac-github`), and the organisation allows them in exactly those
+  repositories. The jobs that run there are named in `ci`
+  (`docs/runners.md`):
+  - `nas`, of `iac-home`, `app-home` and `app-nas`: only what needs the home
+    network - the plan and apply of `iac-home`, the deployments of
+    `app-home`.
+  - `macmini`, a VM on the Mac mini, which the owner's agent shares: every
+    job that writes nothing (select, validate, plan, drift, the module
+    checks, the security scan), of pull requests and of `main`, in the
+    repositories of `RUNNER_MACMINI` - every private repository but Tier-0
+    and `iac-home`. Accepted with it: the agent reaches the plan identities
+    of those repositories, the read App of `iac-github` (Administration
+    write) among them, and can fake what runs there.
+
+  The apply, the approval of destroys, the gates, the `pr` check, builds,
+  publishing and everything with a write identity stay on GitHub. The apply
+  trusts no verdict of a job before it on destroys: terraform runs behind
+  `apply-guard.sh` of `ci`, which deletes or replaces only with the
+  approval found on GitHub, and the apply restores no cache, since one saved
+  on `main` may come from the Mac mini. A runner is ephemeral (one job, a fresh
+  container of the official image, registered just in time), has no Docker
+  socket and no secret of its own; the key of the GitHub App that registers
+  runners stays on the NAS, which also mints the Mac mini's configurations
+  for the group `macmini` only. Never on a public repository, never for a
+  repository whose branches anyone but the owner and `bearclave-bot` can
+  push.
 - A job that signs in with a write identity runs in its environment
   (deployment branches `main` only); nothing a pull request runs can reach
   it.

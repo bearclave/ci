@@ -6,7 +6,8 @@ Applications): the default branch `staging` runs in staging, `prod` runs in
 production and moves only forward, by `promote.yml` as the GitHub App
 `bearclave-promote`. This
 page is how `static-web-app.yml` and `promote.yml` implement it; the
-container side (`container.yml`, `app-home`) follows the same contract.
+container side (`container.yml`, `app-home`) follows the same contract;
+`container-app.yml` has only its checks so far.
 
 ## The contract of an application's `ci.yml`
 
@@ -121,6 +122,32 @@ manual rerun of a staging run of the same commit rebuilds and overwrites
 `:sha-<commit>` with an image of the same commit; if that happens between
 the production run and the tag, `:vX.Y.Z` names the rebuild. That is
 accepted: the same commit, deployed to staging and green.
+
+## container-app.yml
+
+The pipeline of an application on Azure Container Apps (`container-app`,
+`app-soctrine`; default branch `dev`). For now it checks only: nothing is
+built into a registry and nothing is deployed.
+
+| Job | Runner | Does |
+|---|---|---|
+| `test` | the Mac mini in a repository of `RUNNER_MACMINI`, otherwise GitHub ([runners.md](runners.md)) | `npm ci --ignore-scripts`, then `npm run lint`, `npm run typecheck`, `npm test`, `npm run build`; each of the four runs even when one before it failed, so a pull request shows every error at once |
+| `gate` | GitHub | the required check `pipeline / gate` |
+
+The contract of the repository:
+
+- `package.json` with the scripts `lint`, `typecheck`, `test` and `build`;
+  the workflow knows no tool of the application. A missing script fails its
+  step.
+- `engines.node` in `package.json`: `actions/setup-node` reads the Node.js
+  version from it (input `node-version-file`, default `package.json`).
+- `package-lock.json`: `npm ci` installs exactly it, without install scripts
+  and without an npm cache (one saved on the Mac mini would be restored on
+  GitHub).
+
+Not yet: the image, its push, the deployments to `dev` and `prod`, the
+smoke test and `promote.yml`. They arrive in a later release, with inputs
+of their own, so that a caller of today keeps working.
 
 ## promote.yml
 
