@@ -15,7 +15,7 @@ def page(nodes, cursor=None):
 
 
 class FakeGitHub:
-    """Projects 1-4, repositories with a group property, open issues and PRs."""
+    """Projects 1-5, repositories with a group property, open issues and PRs."""
 
     def __init__(self, repos, items=None, open_items=None):
         self.repos = repos                    # name -> (archived, group)
@@ -31,7 +31,7 @@ class FakeGitHub:
     def graphql(self, query, **v):
         if query is ps.Q_PROJECTS:
             return {"organization": {"projectsV2": page([
-                {"id": f"P{n}", "number": n, "title": f"T{n}", "closed": False} for n in (1, 2, 3, 4)])}}
+                {"id": f"P{n}", "number": n, "title": f"T{n}", "closed": False} for n in (1, 2, 3, 4, 5)])}}
         if query is ps.Q_ITEMS:
             ids = self.items.get(int(v["id"][1:]), [])
             # Two pages, so the cursor is followed.
@@ -61,18 +61,21 @@ class Sync(unittest.TestCase):
                         ("app-b", "pullRequests"): [("PR4", 4)]})
         summary = ps.sync(gh, dry_run=False)
         self.assertEqual(gh.added, [("P1", "I2"), ("P1", "PR3"), ("P2", "PR4")])
-        self.assertEqual(summary["added"], {"T1": 2, "T2": 1, "T3": 0, "T4": 0})
+        self.assertEqual(summary["added"], {"T1": 2, "T2": 1, "T3": 0, "T4": 0, "T5": 0})
         self.assertEqual(summary["present"], 1)
 
     def test_group_values_map_to_the_projects(self):
         self.assertEqual(ps.PROJECTS, {"bearclave-infrastructure": 1, "applications": 2,
-                          "dev-infrastructure": 3, "bearclave-knowhow": 4})
+                          "dev-infrastructure": 3, "bearclave-knowhow": 4,
+                          "soctrine": 5})
         gh = FakeGitHub(
             repos={"iac-a": (False, "bearclave-infrastructure"), "app-b": (False, "applications"),
-                   "dev-ci": (False, "dev-infrastructure"), "knowhow": (False, "bearclave-knowhow")},
-            open_items={(r, "issues"): [(f"I-{r}", 1)] for r in ("iac-a", "app-b", "dev-ci", "knowhow")})
+                   "dev-ci": (False, "dev-infrastructure"), "knowhow": (False, "bearclave-knowhow"),
+                   "app-soctrine": (False, "soctrine")},
+            open_items={(r, "issues"): [(f"I-{r}", 1)] for r in ("iac-a", "app-b", "dev-ci", "knowhow", "app-soctrine")})
         ps.sync(gh, dry_run=False)
-        self.assertEqual(gh.added, [("P1", "I-iac-a"), ("P2", "I-app-b"), ("P3", "I-dev-ci"), ("P4", "I-knowhow")])
+        self.assertEqual(gh.added, [("P1", "I-iac-a"), ("P2", "I-app-b"), ("P3", "I-dev-ci"), ("P4", "I-knowhow"),
+                                    ("P5", "I-app-soctrine")])
 
     def test_second_run_adds_nothing(self):
         gh = FakeGitHub(repos={"iac-a": (False, "bearclave-infrastructure")}, items={1: ["I1", "I2"]},
