@@ -150,7 +150,7 @@ on:
         type: string
         required: true
       subscription-id:
-        description: Subscription of the production SWA (and of the staging SWA without staging-subscription-id); empty takes the one the sign-in gives
+        description: Subscription of the production SWA (and of the staging SWA without staging-subscription-id); empty is accepted only while no job signs in to it (azure/login refuses an empty one)
         type: string
         default: ""
       staging-subscription-id:

@@ -84,8 +84,10 @@ and no job needs `pull-requests: write`.
 `staging-subscription-id`, production to `subscription-id`; without
 `staging-subscription-id` both are `subscription-id`, as before v2.19. The
 staging SWA of a website of the group `soctrine` is in its own `dev`
-subscription. An empty `subscription-id` leaves the subscription to the
-sign-in, so pull requests and staging run before production exists.
+subscription. `subscription-id` may be empty while production does not
+exist yet: pull requests and staging sign in to `staging-subscription-id`
+only, and a production deployment with an empty one fails at sign-in
+(`azure/login` refuses it without `allow-no-subscriptions`).
 
 Inputs of the environment model, besides those of the production SWA:
 
