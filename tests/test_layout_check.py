@@ -57,6 +57,18 @@ class Layouts(unittest.TestCase):
                                          ["README.md", "root.hcl", "account.hcl", "infrastructure/a/terragrunt.hcl",
                                           "scripts/a.sh"]), ["scripts"])
 
+    def test_container_app_repository(self):
+        self.assertEqual(self.errors(LAYOUTS["current"], "app-x", "container-app",
+                                     ["README.md", "package.json", "src/index.ts"]), [])
+        self.assertEqual(self.errors(LAYOUTS["current"], "app-x", "container-app", ["README.md"]),
+                         ["package.json", "src"])
+
+    def test_pipelines_follow_the_layout(self):
+        # Every pipeline of layout.yaml but ci (which pipeline_of names by itself).
+        data = json.loads(subprocess.run(["yq", "-o=json", ".", str(LAYOUTS["current"])], capture_output=True,
+                                         text=True, check=True).stdout)
+        self.assertEqual(sorted(layout_check.PIPELINES), sorted(set(data["pipelines"]) - {"ci"}))
+
 
 if __name__ == "__main__":
     unittest.main()
