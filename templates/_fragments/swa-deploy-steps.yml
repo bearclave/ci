@@ -2,8 +2,9 @@
 # artifact `site` of a run - this one, or BUILD_RUN when the job found the
 # staging run of its commit - checked against its sha256 and its commit,
 # noindex added outside production, signed in, deployed into SWA_ENV of
-# SWA_NAME, then the smoke test. The job sets in env: CLIENT_ID, SWA_NAME,
-# SWA_RG, SWA_ENV (production or a preview name), SITE_URL (may be empty),
+# SWA_NAME, then the smoke test. The job sets in env: CLIENT_ID,
+# SUBSCRIPTION_ID (of SWA_NAME, may be empty), SWA_NAME, SWA_RG, SWA_ENV
+# (production or a preview name), SITE_URL (may be empty),
 # NOINDEX (true outside production), PREVIEW (true for a pull request),
 # BUILD_RUN (empty for this run).
 - name: Build of this run
@@ -72,7 +73,7 @@
   with:
     client-id: ${{ env.CLIENT_ID }}
     tenant-id: ${{ inputs.tenant-id }}
-    subscription-id: ${{ inputs.subscription-id }}
+    subscription-id: ${{ env.SUBSCRIPTION_ID }}
 
 # The Free plan has three preview environments. A pull request that finds them
 # taken by others gets no preview (a warning): staging still checks the

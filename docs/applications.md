@@ -80,6 +80,15 @@ GitHub environment, so a pull request shows its preview as "View deployment"
 and the environments page links staging and production. No comment is written
 and no job needs `pull-requests: write`.
 
+**Two subscriptions.** Staging, the previews and their cleanup sign in to
+`staging-subscription-id`, production to `subscription-id`; without
+`staging-subscription-id` both are `subscription-id`, as before v2.19. The
+staging SWA of a website of the group `soctrine` is in its own `dev`
+subscription. `subscription-id` may be empty while production does not
+exist yet: pull requests and staging sign in to `staging-subscription-id`
+only, and a production deployment with an empty one fails at sign-in
+(`azure/login` refuses it without `allow-no-subscriptions`).
+
 Inputs of the environment model, besides those of the production SWA:
 
 | Input | Caller passes | Default |
@@ -87,6 +96,7 @@ Inputs of the environment model, besides those of the production SWA:
 | `staging-swa-name`, `staging-swa-resource-group` | `vars.STAGING_SWA_NAME`, `vars.STAGING_SWA_RESOURCE_GROUP` | - |
 | `staging-url` | `vars.STAGING_URL` | the URL of the deployment |
 | `staging-client-id` | `vars.AZURE_CLIENT_ID_STAGING` | - |
+| `staging-subscription-id` | `vars.AZURE_SUBSCRIPTION_ID_STAGING`, where staging has a subscription of its own (the group `soctrine`: `dev`) | `subscription-id` |
 | `staging-branch`, `prod-branch` | - | `staging`, `prod` |
 | `staging-environment`, `preview-environment` | - | `staging`, `preview` (empty: no previews) |
 | `preview-limit` | - | 3 |
@@ -254,7 +264,7 @@ Set in `iac-github` and `iac-azure` (identities in [identities.md](identities.md
 |---|---|
 | Default branch | `staging` |
 | Environments | `staging` (deployment branch `staging`), `preview` (`refs/pull/*/merge`), `prod` (`prod`), `promote` (`staging`) |
-| Repository variables | `AZURE_CLIENT_ID` (production deploy), `AZURE_CLIENT_ID_STAGING` (staging and previews), `AZURE_CLIENT_ID_PROMOTE`, `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID`, `STAGING_SWA_NAME`, `STAGING_SWA_RESOURCE_GROUP`, `STAGING_URL` |
+| Repository variables | `AZURE_CLIENT_ID` (production deploy), `AZURE_CLIENT_ID_STAGING` (staging and previews), `AZURE_CLIENT_ID_PROMOTE`, `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID`, `STAGING_SWA_NAME`, `STAGING_SWA_RESOURCE_GROUP`, `STAGING_URL`; `AZURE_SUBSCRIPTION_ID_STAGING` where the staging SWA is in another subscription |
 | Ruleset on `prod` | creation, update, deletion and non-fast-forward restricted; the only bypass is `bearclave-promote` (no owner bypass) |
 | Tag creation | `bearclave-promote` may create `v*.*.*` in the applications (the owner-only `version-tags-creation` stays for every other repository) |
 | No tag `staging` or `prod` | a tag ruleset on `refs/tags/staging` and `refs/tags/prod` (creation restricted, no bypass), so that no ref is ambiguous with the branches |
