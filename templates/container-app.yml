@@ -1,0 +1,98 @@
+# The pipeline of an application on Azure Container Apps, in TypeScript on
+# Node.js (app-soctrine; governance repo-types.md, container-app). For now
+# the checks of a pull request and the gate only:
+#
+#   test -> npm ci, then the repository's npm scripts lint, typecheck, test
+#           and build, on the Node.js of engines.node in package.json
+#   gate -> the required check
+#
+# The npm scripts are the interface: the workflow knows no tool of the
+# application. Each of the four runs even when one before it failed, so a
+# pull request shows every error at once; the job still ends red. None runs
+# without a clean npm ci.
+#
+# Nothing is built into a registry or deployed yet: the image, its push and
+# the deployments to dev and prod come in a later release, with inputs of
+# their own, so that this caller keeps working.
+#
+#   on:
+#     pull_request:
+#       branches: [dev]
+#     push:
+#       branches: [dev]
+#     workflow_dispatch:
+#   jobs:
+#     pipeline:
+#       needs: security          # nothing is built past a failed scan
+#       uses: bearclave/ci/.github/workflows/container-app.yml@v2
+#       permissions:
+#         contents: read
+#       with:
+#         node-version-file: package.json    # optional, the default
+#
+# The required check is "pipeline / gate".
+name: container-app
+
+on:
+  workflow_call:
+    inputs:
+      node-version-file:
+        description: File actions/setup-node reads the Node.js version from (engines.node of a package.json, .nvmrc, .node-version)
+        type: string
+        default: package.json
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  # Writes nothing and signs in nowhere, so it may run on the Mac mini
+  # (docs/runners.md).
+  test:
+    @@include templates/_fragments/macmini-runner.yml@@
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # No npm cache: one saved by the Mac mini would be restored by later
+      # jobs on GitHub (docs/runners.md, what the Mac mini may decide).
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: ${{ inputs.node-version-file }}
+          package-manager-cache: false
+
+      # No install scripts: a dependency runs nothing of its own here.
+      - name: Install
+        id: install
+        run: npm ci --ignore-scripts --no-audit --no-fund
+
+      - name: Lint
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: npm run lint
+
+      - name: Type check
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: npm run typecheck
+
+      - name: Tests
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: npm test
+
+      - name: Build
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: npm run build
+
+  gate:
+    needs: [test]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      @@include templates/_fragments/gate-step.yml@@

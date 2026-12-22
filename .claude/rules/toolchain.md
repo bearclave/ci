@@ -78,7 +78,7 @@ quarter; a repository that falls behind is a `Debt` issue.
 |---|---|---|
 | Python | the runner's `python3` (3.12 on `ubuntu-24.04`), standard library only in pipeline scripts | the runner image |
 | Python of an application | `requires-python` in `pyproject.toml`, the base image in the `Dockerfile` | the repository |
-| Node.js | the runner's `node` for tooling; an Azure Functions app pins its runtime in `staticwebapp.config.json`/`package.json` `engines` | the repository |
+| Node.js | the runner's `node` for tooling; an Azure Functions app pins its runtime in `staticwebapp.config.json`/`package.json` `engines`; an application on Container Apps (`container-app`) pins it in `engines.node` of `package.json`, and the pipeline reads it from there | the repository |
 | TypeScript | `typescript` in `devDependencies` | `package.json` |
 | PowerShell | the runner's `pwsh` | the runner image |
 | HCL | Terraform and Terragrunt above | `tool-versions.env` |
@@ -89,13 +89,14 @@ quarter; a repository that falls behind is a `Debt` issue.
 |---|---|---|
 | Modules (`terraform-modules`) | a lower bound only: `>= 5.0` | a module works with any newer provider the configuration chooses |
 | Configuration (every Terragrunt repository) | the exact version, once, in `account.hcl` (`versions`), generated into every unit from `_common/templates/versions.tf.tmpl` | one place per repository; every unit runs the same provider |
-| `.terraform.lock.hcl` | committed in every unit, with hashes for `linux_amd64` and `darwin_arm64` | the provider binary is verified, not only its version |
+| `.terraform.lock.hcl` | committed in every unit, with hashes for `linux_amd64`, `darwin_arm64` and `linux_arm64` | the provider binary is verified, not only its version; `linux_arm64` is the Mac mini runner, where terraform checks a provider of terragrunt's cache against these hashes only |
 
 - Lock files are refreshed in the same pull request that bumps a version:
   `deps.yml` rewrites the provider's block in every `.terraform.lock.hcl`
-  (hashes for `linux_amd64` and `darwin_arm64`, as
-  `terraform providers lock` writes them); by hand,
-  `terragrunt run --all providers lock -platform=linux_amd64 -platform=darwin_arm64`.
+  (hashes for `linux_amd64`, `darwin_arm64` and `linux_arm64`, as
+  `terraform providers lock` writes them) and completes a block that lacks
+  a platform; by hand,
+  `terragrunt run --all providers lock -platform=linux_amd64 -platform=darwin_arm64 -platform=linux_arm64`.
 - A provider bump is a `deps` pull request with its plan; a major version is
   its own pull request with the upgrade guide linked in Why.
 - `required_version` of Terraform is a lower bound in modules and follows
@@ -134,8 +135,8 @@ schedule starts hours late; nothing depends on the hour).
   and assigned to the owner. Every dependency pull request, Dependabot's
   included, is approved and merged by the owner; nothing merges by itself.
   A bot's pull request still open on its branch is left alone.
-- **`dependabot.yml`** exists only in a repository with npm, uv or Docker
-  packages. `ci` has none: Dependabot bumped the generated workflows, not
+- **`dependabot.yml`** exists only in a repository with npm, uv, Go or Docker
+  dependencies. `ci` has none: Dependabot bumped the generated workflows, not
   `templates/` (ci#12).
 - **Cost.** One pull request per repository a quarter instead of a weekly
   run in every repository; a pull request that only changes `.github/dependabot.yml`,

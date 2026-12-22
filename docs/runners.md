@@ -25,6 +25,7 @@ described in `bearclave/app-nas`:
 |---|---|---|
 | `terragrunt-home.yml` plan (`plan-shard`) and `apply` of `iac-home` | NAS (`network-runner`) | the router's REST API is in the home network |
 | `container.yml` `deploy` of `app-home` | NAS (`deploy-runner`) | the app runs on the NAS |
+| `test` of `container-app.yml` (its gate on GitHub) - in a repository of `RUNNER_MACMINI`, every event but a pull request from a fork | Mac mini | lint, type check, tests and build write nothing |
 | `select`, `validate`, `plan-shard`, `plan`, `report` of `terragrunt.yml`; `drift` of `terragrunt-drift.yml`; `terraform` and `conventions` of `terraform-modules.yml`; `scan` of `security.yml` - in a repository of `RUNNER_MACMINI`, every event but a pull request from a fork | Mac mini | the long jobs: most of the minutes, of pull requests and of `main` alike |
 | `apply`, `destroy / approved`, `verify`, the gates, `release`, `pr / check`, `checks.yml`, `static-web-app.yml`, `container.yml` (but the NAS deploy), `promote.yml`, `destroy-review.yml`, the workflows of `ci` itself | GitHub | they write (an identity in an environment, a label, a tag, an issue), decide what may merge, build images with Docker, or run in a public repository |
 | Everything of a repository outside `RUNNER_MACMINI` | GitHub | Tier-0, `iac-home`, the public repositories |

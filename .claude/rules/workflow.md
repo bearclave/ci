@@ -35,6 +35,7 @@ have the default branch `staging` instead of `main`, and a second branch
   `<type>/<slug>` (`git -C <repository> worktree add -b <type>/<slug>
   ../<repository>-<slug> origin/HEAD`). It is removed after the merge
   ([housekeeping](#housekeeping)).
+- Never on top of another pull request's branch: after the squash merge of the first, the update merge of the second can cancel its change (the 3-way base is the old commit). A follow-up branches from `main` once the first is merged.
 - Short-lived: merged or closed within days. A branch that waits on something
   stays a draft PR with the label `status:blocked` and a comment why.
 - Bot branches keep their own names: `dependabot/...`; `bearclave-bot`'s `deps/tools`, `deps/actions` and
@@ -244,6 +245,12 @@ ruleset on `prod` lets only the App `bearclave-promote` create or move it
 `bearclave-promote` is installed only on the applications, and its key is
 read only by their `promote` environment; `bearclave-bot` has nothing to do
 with `prod`. No tag may be called `staging` or `prod`.
+
+The applications of the group `soctrine` call their first environment `dev`:
+the default branch is `dev`, its environment is `dev`, and everything this
+section says about `staging` holds for them of `dev`. A branch and
+environment `preprod` may later come between `dev` and `prod`, moved only by
+`promote`, like `prod`. No tag may be called `dev` or `preprod` either.
 
 1. **Develop** as everywhere: `git -C <repository> novy <type>/<slug>` (from `origin/staging`),
    a pull request into `staging`, review, squash merge.
