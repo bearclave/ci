@@ -52,6 +52,7 @@ custom property `group`, read on every run, so a new repository needs nothing:
 | `applications` | 2 |
 | `dev-infrastructure` | 3 |
 | `bearclave-knowhow` | 4 |
+| `soctrine` | 5 |
 
 Archived repositories and repositories without a group are skipped; items
 already in a Project stay and nothing is removed. A group with no Project

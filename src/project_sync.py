@@ -4,7 +4,7 @@ repository's group.
 
 The group is the repository's custom property `group`
 (bearclave-infrastructure, applications, dev-infrastructure,
-bearclave-knowhow), read from GitHub on every run, so a new repository is covered by
+bearclave-knowhow, soctrine), read from GitHub on every run, so a new repository is covered by
 itself. Archived repositories and repositories without a group are skipped.
 Items already in the Project are left alone and nothing is ever removed.
 
@@ -33,6 +33,7 @@ PROJECTS = {
     "applications": 2,
     "dev-infrastructure": 3,
     "bearclave-knowhow": 4,
+    "soctrine": 5,
 }
 
 # What the installation token may do; the App itself may do more.
