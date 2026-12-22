@@ -14,7 +14,7 @@ import sys
 import tempfile
 
 PIPELINES = ("terragrunt-home", "terragrunt", "terraform-modules",
-             "static-web-app", "container", "checks")
+             "static-web-app", "container", "container-app", "checks")
 
 
 def group_of(name: str) -> str:
