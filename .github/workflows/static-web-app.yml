@@ -51,6 +51,8 @@
 #         staging-client-id: ${{ vars.AZURE_CLIENT_ID_STAGING }}
 #         tenant-id: ${{ vars.AZURE_TENANT_ID }}
 #         subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+#         # optional: staging and the previews in a subscription of their own
+#         staging-subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID_STAGING }}
 #
 # Each identity may deploy its one Static Web App and nothing else, federated
 # on its environment only: prod (deployment branch prod), staging (branch
@@ -149,8 +151,13 @@ on:
         type: string
         required: true
       subscription-id:
+        description: Subscription of the production SWA (and of the staging SWA without staging-subscription-id); empty takes the one the sign-in gives
         type: string
-        required: true
+        default: ""
+      staging-subscription-id:
+        description: Subscription of the staging SWA, for staging, the previews and their cleanup; empty means subscription-id
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -815,6 +822,7 @@ jobs:
       id-token: write
     env:
       CLIENT_ID: ${{ inputs.staging-client-id }}
+      SUBSCRIPTION_ID: ${{ inputs.staging-subscription-id || inputs.subscription-id }}
       SWA_NAME: ${{ inputs.staging-swa-name }}
       SWA_RG: ${{ inputs.staging-swa-resource-group }}
       SWA_ENV: pr${{ github.event.pull_request.number }}
@@ -827,8 +835,9 @@ jobs:
       # artifact `site` of a run - this one, or BUILD_RUN when the job found the
       # staging run of its commit - checked against its sha256 and its commit,
       # noindex added outside production, signed in, deployed into SWA_ENV of
-      # SWA_NAME, then the smoke test. The job sets in env: CLIENT_ID, SWA_NAME,
-      # SWA_RG, SWA_ENV (production or a preview name), SITE_URL (may be empty),
+      # SWA_NAME, then the smoke test. The job sets in env: CLIENT_ID,
+      # SUBSCRIPTION_ID (of SWA_NAME, may be empty), SWA_NAME, SWA_RG, SWA_ENV
+      # (production or a preview name), SITE_URL (may be empty),
       # NOINDEX (true outside production), PREVIEW (true for a pull request),
       # BUILD_RUN (empty for this run).
       - name: Build of this run
@@ -897,7 +906,7 @@ jobs:
         with:
           client-id: ${{ env.CLIENT_ID }}
           tenant-id: ${{ inputs.tenant-id }}
-          subscription-id: ${{ inputs.subscription-id }}
+          subscription-id: ${{ env.SUBSCRIPTION_ID }}
 
       # The Free plan has three preview environments. A pull request that finds them
       # taken by others gets no preview (a warning): staging still checks the
@@ -1009,7 +1018,7 @@ jobs:
         with:
           client-id: ${{ inputs.staging-client-id }}
           tenant-id: ${{ inputs.tenant-id }}
-          subscription-id: ${{ inputs.subscription-id }}
+          subscription-id: ${{ inputs.staging-subscription-id || inputs.subscription-id }}
 
       - name: Delete the preview
         env:
@@ -1051,6 +1060,7 @@ jobs:
       id-token: write
     env:
       CLIENT_ID: ${{ inputs.staging-client-id }}
+      SUBSCRIPTION_ID: ${{ inputs.staging-subscription-id || inputs.subscription-id }}
       SWA_NAME: ${{ inputs.staging-swa-name }}
       SWA_RG: ${{ inputs.staging-swa-resource-group }}
       SWA_ENV: production
@@ -1063,8 +1073,9 @@ jobs:
       # artifact `site` of a run - this one, or BUILD_RUN when the job found the
       # staging run of its commit - checked against its sha256 and its commit,
       # noindex added outside production, signed in, deployed into SWA_ENV of
-      # SWA_NAME, then the smoke test. The job sets in env: CLIENT_ID, SWA_NAME,
-      # SWA_RG, SWA_ENV (production or a preview name), SITE_URL (may be empty),
+      # SWA_NAME, then the smoke test. The job sets in env: CLIENT_ID,
+      # SUBSCRIPTION_ID (of SWA_NAME, may be empty), SWA_NAME, SWA_RG, SWA_ENV
+      # (production or a preview name), SITE_URL (may be empty),
       # NOINDEX (true outside production), PREVIEW (true for a pull request),
       # BUILD_RUN (empty for this run).
       - name: Build of this run
@@ -1133,7 +1144,7 @@ jobs:
         with:
           client-id: ${{ env.CLIENT_ID }}
           tenant-id: ${{ inputs.tenant-id }}
-          subscription-id: ${{ inputs.subscription-id }}
+          subscription-id: ${{ env.SUBSCRIPTION_ID }}
 
       # The Free plan has three preview environments. A pull request that finds them
       # taken by others gets no preview (a warning): staging still checks the
@@ -1250,6 +1261,7 @@ jobs:
       actions: read
     env:
       CLIENT_ID: ${{ inputs.client-id }}
+      SUBSCRIPTION_ID: ${{ inputs.subscription-id }}
       SWA_NAME: ${{ inputs.swa-name }}
       SWA_RG: ${{ inputs.swa-resource-group }}
       SWA_ENV: production
@@ -1292,8 +1304,9 @@ jobs:
       # artifact `site` of a run - this one, or BUILD_RUN when the job found the
       # staging run of its commit - checked against its sha256 and its commit,
       # noindex added outside production, signed in, deployed into SWA_ENV of
-      # SWA_NAME, then the smoke test. The job sets in env: CLIENT_ID, SWA_NAME,
-      # SWA_RG, SWA_ENV (production or a preview name), SITE_URL (may be empty),
+      # SWA_NAME, then the smoke test. The job sets in env: CLIENT_ID,
+      # SUBSCRIPTION_ID (of SWA_NAME, may be empty), SWA_NAME, SWA_RG, SWA_ENV
+      # (production or a preview name), SITE_URL (may be empty),
       # NOINDEX (true outside production), PREVIEW (true for a pull request),
       # BUILD_RUN (empty for this run).
       - name: Build of this run
@@ -1362,7 +1375,7 @@ jobs:
         with:
           client-id: ${{ env.CLIENT_ID }}
           tenant-id: ${{ inputs.tenant-id }}
-          subscription-id: ${{ inputs.subscription-id }}
+          subscription-id: ${{ env.SUBSCRIPTION_ID }}
 
       # The Free plan has three preview environments. A pull request that finds them
       # taken by others gets no preview (a warning): staging still checks the
