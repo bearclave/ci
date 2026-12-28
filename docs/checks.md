@@ -241,9 +241,10 @@ that is not `noindex`, hreflang sets that name the page itself and
 `x-default`, a `sitemap.xml` of existing pages and every canonical. What
 only one site checks stays in its `site-checks` input.
 
-After a deployment the job requests the site and one of its functions and
-fails unless both answer as they should (the smoke test,
-[applications.md](applications.md#static-web-appyml)).
+After a deployment the job requests the site and fails unless it answers 200
+(the smoke test). In the environment model it also checks the noindex header,
+the front page and, when the build has it, one function of the API
+([applications.md](applications.md#static-web-appyml)).
 
 ## ESLint
 

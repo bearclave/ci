@@ -29,7 +29,7 @@ def step(name):
 
 
 class SmokeTest(unittest.TestCase):
-    def run_step(self, own="204", foreign="403", function=True, path="/api/v", front="200"):
+    def run_step(self, own="204", foreign="403", function=True, api=True, path="/api/v", front="200", url=""):
         with tempfile.TemporaryDirectory() as tmp:
             tmp = pathlib.Path(tmp)
             (tmp / "bin").mkdir()
@@ -38,13 +38,13 @@ class SmokeTest(unittest.TestCase):
                 (tmp / "bin" / name).chmod(0o755)
             for name, codes in (("front", front), ("own", own), ("foreign", foreign)):
                 (tmp / name).write_text(codes.replace(" ", "\n") + "\n", encoding="utf-8")
-            (tmp / "site/api/v").mkdir(parents=True)
-            if function:
+            (tmp / "site" / ("api/v" if api else "app")).mkdir(parents=True)
+            if api and function:
                 (tmp / "site/api/v/function.json").write_text("{}", encoding="utf-8")
             env = {
                 **os.environ, "PATH": f"{tmp / 'bin'}:{os.environ['PATH']}", "FAKE": str(tmp),
                 "RUNNER_TEMP": str(tmp), "GITHUB_STEP_SUMMARY": str(tmp / "summary"),
-                "SITE_URL": "", "DEPLOYED": "https://site-pr1.westeurope.4.azurestaticapps.net",
+                "SITE_URL": url, "DEPLOYED": "https://site-pr1.westeurope.4.azurestaticapps.net",
                 "NOINDEX": "true", "API_SMOKE_PATH": path,
             }
             done = subprocess.run(["bash", "-c", step("Smoke test")], env=env, capture_output=True, text=True, check=False)
@@ -54,11 +54,27 @@ class SmokeTest(unittest.TestCase):
     def test_healthy_api(self):
         done, calls = self.run_step()
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
-        self.assertEqual(len(calls), 2)
+        self.assertEqual(len(calls), 6)
         for call in calls:
             self.assertIn("DNT: 1", call)
             self.assertTrue(call.endswith("https://site-pr1.westeurope.4.azurestaticapps.net/api/v"), call)
         self.assertIn("Origin: https://site-pr1.westeurope.4.azurestaticapps.net ", calls[0])
+
+    def test_url_of_staging_or_production(self):
+        for path in ("/api/v", "api/v"):
+            done, calls = self.run_step(url="https://example.cz/", path=path)
+            self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+            self.assertIn("Origin: https://example.cz ", calls[0])
+            self.assertTrue(calls[0].endswith(" https://example.cz/api/v"), calls[0])
+
+    def test_url_without_a_scheme_says_why(self):
+        done, _ = self.run_step(url="example.cz/")
+        self.assertEqual(done.returncode, 1)
+        self.assertIn("is not an absolute URL", done.stdout)
+
+    def test_previous_build_answers_first(self):
+        done, _ = self.run_step(own="204 204 403")
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
 
     def test_api_refuses_its_own_site(self):
         done, _ = self.run_step(own="403")
@@ -74,12 +90,18 @@ class SmokeTest(unittest.TestCase):
     def test_cold_api_is_retried(self):
         done, calls = self.run_step(own="503 403 204", foreign="503 403")
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
-        self.assertEqual(len(calls), 6)
+        self.assertEqual(len(calls), 10)
 
-    def test_no_function_or_empty_path_is_not_checked(self):
-        for case in ({"function": False}, {"path": ""}):
+    def test_no_api_or_empty_path_is_not_checked(self):
+        for case in ({"api": False}, {"path": ""}):
             done, calls = self.run_step(own="403", **case)
             self.assertEqual((done.returncode, calls), (0, []), done.stdout + done.stderr)
+            self.assertNotIn("::warning", done.stdout)
+
+    def test_missing_function_warns(self):
+        done, calls = self.run_step(own="403", function=False)
+        self.assertEqual((done.returncode, calls), (0, []), done.stdout + done.stderr)
+        self.assertIn("::warning title=smoke test::", done.stdout)
 
     def test_front_page_still_decides_first(self):
         done, calls = self.run_step(front="404")

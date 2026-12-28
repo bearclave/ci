@@ -173,25 +173,44 @@
     fi
     echo "Smoke test: $URL answered 200${want:+ with the front page of this build}." >>"$GITHUB_STEP_SUMMARY"
 
-    if [ -z "$API_SMOKE_PATH" ] || [ ! -f "$RUNNER_TEMP/site$API_SMOKE_PATH/function.json" ]; then
-      echo "No function ${API_SMOKE_PATH:-(api-smoke-path is empty)} in this build: the API is not checked."
+    if [ -z "$API_SMOKE_PATH" ] || [ ! -d "$RUNNER_TEMP/site/api" ]; then
+      echo "No API in this build or an empty api-smoke-path: only the front page is checked."
       exit 0
     fi
-    origin=$(grep -oE '^https?://[^/]+' <<<"$URL")
+    path=${API_SMOKE_PATH#/}
+    if [ ! -f "$RUNNER_TEMP/site/$path/function.json" ]; then
+      echo "::warning title=smoke test::the build has no function /$path - its API is not checked (input api-smoke-path)"
+      exit 0
+    fi
+    if ! origin=$(grep -oE '^https?://[^/]+' <<<"$URL"); then
+      echo "::error title=smoke test::$URL is not an absolute URL, so the API cannot be checked"
+      exit 1
+    fi
     api_code() {
       curl -sS -o /dev/null -w '%{http_code}' --max-time 15 -X POST \
         -H "Origin: $1" -H 'Sec-Fetch-Site: same-origin' -H 'DNT: 1' \
-        -H 'Content-Type: application/json' -d '{}' "$origin$API_SMOKE_PATH" || true
+        -H 'Content-Type: application/json' -d '{}' "$origin/$path" || true
     }
+    # Three times in a row: right after a deployment the functions of the
+    # previous build may still answer. The step ends within ten minutes, so the
+    # error is printed before the job times out.
+    passed=0
     for attempt in $(seq 1 16); do
       own=$(api_code "$origin")
       foreign=$(api_code https://example.com)
       if [ "$own" = 204 ] && [ "$foreign" = 403 ]; then
-        echo "Smoke test: $API_SMOKE_PATH accepts its own site and refuses a foreign one." >>"$GITHUB_STEP_SUMMARY"
-        exit 0
+        passed=$((passed + 1))
+        if [ "$passed" = 3 ]; then
+          echo "Smoke test: /$path accepts its own site and refuses a foreign one." >>"$GITHUB_STEP_SUMMARY"
+          exit 0
+        fi
+        sleep 10
+      else
+        passed=0
+        echo "Attempt $attempt: /$path answered $own to its own site (204 expected), $foreign to a foreign one (403 expected)."
+        [ "$SECONDS" -lt 540 ] || break
+        sleep 15
       fi
-      echo "Attempt $attempt: $API_SMOKE_PATH answered $own to its own site (204 expected), $foreign to a foreign one (403 expected)."
-      sleep 15
     done
-    echo "::error title=smoke test::$origin$API_SMOKE_PATH answered $own to its own site (204 expected) and $foreign to a foreign one (403 expected) after the deployment"
+    echo "::error title=smoke test::$origin/$path answered $own to its own site (204 expected) and $foreign to a foreign one (403 expected) after the deployment"
     exit 1

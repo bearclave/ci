@@ -79,10 +79,12 @@ The front page is static, so it answers 200 even when every function refuses
 its callers. When the build has the function of `api-smoke-path` (`/api/v`, the
 visit measurement of the websites), the test therefore also sends it a `POST`
 with `Sec-Fetch-Site: same-origin` and `DNT: 1`: 204 to the site's own `Origin`,
-403 to a foreign one, again within about four minutes. `DNT` makes the function
-answer before it records anything. The contact form (it sends an e-mail) and
-the heartbeat (an alert watches it) are never called. A function with another
-contract needs `api-smoke-path: ""`.
+403 to a foreign one, three times in a row, because the functions of the
+previous build may still answer right after a deployment. `DNT` makes the
+function answer before it records anything. The contact form (it sends an
+e-mail) and the heartbeat (an alert watches it) are never called. A function
+with another contract needs `api-smoke-path: ""`; a build with an API but
+without that function gets a warning.
 
 **The link of a deployment:** each deploy job sets that URL as the URL of its
 GitHub environment, so a pull request shows its preview as "View deployment"
@@ -109,6 +111,7 @@ Inputs of the environment model, besides those of the production SWA:
 | `staging-branch`, `prod-branch` | - | `staging`, `prod` |
 | `staging-environment`, `preview-environment` | - | `staging`, `preview` (empty: no previews) |
 | `preview-limit` | - | 3 |
+| `api-smoke-path` | - | `/api/v` (empty: no API check) |
 | `artifact-retention-days` | - | 30 |
 
 ## container.yml
