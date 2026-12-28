@@ -90,6 +90,10 @@ on:
         description: Public URL of the site; after a deployment it must answer 200 (the smoke test). Empty skips the test with a warning
         type: string
         default: ""
+      api-smoke-path:
+        description: Path of a function the smoke test of the environment model also calls when the build has it; a POST from the site's own Origin must answer 204, from a foreign one 403. Empty switches the check off
+        type: string
+        default: /api/v
       swa-cli-version:
         description: Version of @azure/static-web-apps-cli
         type: string

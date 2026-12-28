@@ -112,11 +112,12 @@
     echo "::add-mask::$TOKEN"
     api=()
     [ -d "$RUNNER_TEMP/site/api" ] && api=(--api-location "$RUNNER_TEMP/site/api")
+    # Both streams: the CLI prints the URL of the deployment to standard error.
     npx -y "@azure/static-web-apps-cli@$SWA_CLI" deploy "$RUNNER_TEMP/site/app" \
       "${api[@]}" \
       --env "$SWA_ENV" \
       --deployment-token "$TOKEN" \
-      --no-use-keychain | tee "$RUNNER_TEMP/deploy.log"
+      --no-use-keychain 2>&1 | tee "$RUNNER_TEMP/deploy.log"
     url=$(grep -oE 'https://[A-Za-z0-9.-]+\.azurestaticapps\.net' "$RUNNER_TEMP/deploy.log" | tail -1 || true)
     echo "url=$url" >>"$GITHUB_OUTPUT"
     [ -z "$url" ] || echo "Deployed: $url" >>"$GITHUB_STEP_SUMMARY"
@@ -124,11 +125,15 @@
 # The CLI returns before the new content is served everywhere, so the test
 # retries for about four minutes before the run turns red: the URL answers
 # 200, the X-Robots-Tag header is there outside production and absent in it,
-# and the front page is the index.html of this build.
+# and the front page is the index.html of this build. The front page is static
+# and answers even when every function refuses its callers, so then the
+# function of api-smoke-path is called the way the page calls it (204) and the
+# way a foreign site would (403). DNT makes it answer before it records anything.
 - name: Smoke test
   if: steps.room.outputs.skip != 'true'
   env:
     DEPLOYED: ${{ steps.deploy.outputs.url }}
+    API_SMOKE_PATH: ${{ inputs.api-smoke-path }}
   run: |
     set -euo pipefail
     URL=${SITE_URL:-${DEPLOYED:+$DEPLOYED/}}
@@ -167,3 +172,45 @@
       exit 1
     fi
     echo "Smoke test: $URL answered 200${want:+ with the front page of this build}." >>"$GITHUB_STEP_SUMMARY"
+
+    if [ -z "$API_SMOKE_PATH" ] || [ ! -d "$RUNNER_TEMP/site/api" ]; then
+      echo "No API in this build or an empty api-smoke-path: only the front page is checked."
+      exit 0
+    fi
+    path=${API_SMOKE_PATH#/}
+    if [ ! -f "$RUNNER_TEMP/site/$path/function.json" ]; then
+      echo "::warning title=smoke test::the build has no function /$path - its API is not checked (input api-smoke-path)"
+      exit 0
+    fi
+    if ! origin=$(grep -oE '^https?://[^/]+' <<<"$URL"); then
+      echo "::error title=smoke test::$URL is not an absolute URL, so the API cannot be checked"
+      exit 1
+    fi
+    api_code() {
+      curl -sS -o /dev/null -w '%{http_code}' --max-time 15 -X POST \
+        -H "Origin: $1" -H 'Sec-Fetch-Site: same-origin' -H 'DNT: 1' \
+        -H 'Content-Type: application/json' -d '{}' "$origin/$path" || true
+    }
+    # Three times in a row: right after a deployment the functions of the
+    # previous build may still answer. The step ends within ten minutes, so the
+    # error is printed before the job times out.
+    passed=0
+    for attempt in $(seq 1 16); do
+      own=$(api_code "$origin")
+      foreign=$(api_code https://example.com)
+      if [ "$own" = 204 ] && [ "$foreign" = 403 ]; then
+        passed=$((passed + 1))
+        if [ "$passed" = 3 ]; then
+          echo "Smoke test: /$path accepts its own site and refuses a foreign one." >>"$GITHUB_STEP_SUMMARY"
+          exit 0
+        fi
+        sleep 10
+      else
+        passed=0
+        echo "Attempt $attempt: /$path answered $own to its own site (204 expected), $foreign to a foreign one (403 expected)."
+        [ "$SECONDS" -lt 540 ] || break
+        sleep 15
+      fi
+    done
+    echo "::error title=smoke test::$origin/$path answered $own to its own site (204 expected) and $foreign to a foreign one (403 expected) after the deployment"
+    exit 1
