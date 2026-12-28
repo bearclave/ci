@@ -75,6 +75,15 @@ the body is the `index.html` of the build. Staging uses `staging-url`
 (empty: the URL the CLI prints), production `url`, a preview the URL the CLI
 prints.
 
+The front page is static, so it answers 200 even when every function refuses
+its callers. When the build has the function of `api-smoke-path` (`/api/v`, the
+visit measurement of the websites), the test therefore also sends it a `POST`
+with `Sec-Fetch-Site: same-origin` and `DNT: 1`: 204 to the site's own `Origin`,
+403 to a foreign one, again within about four minutes. `DNT` makes the function
+answer before it records anything. The contact form (it sends an e-mail) and
+the heartbeat (an alert watches it) are never called. A function with another
+contract needs `api-smoke-path: ""`.
+
 **The link of a deployment:** each deploy job sets that URL as the URL of its
 GitHub environment, so a pull request shows its preview as "View deployment"
 and the environments page links staging and production. No comment is written
