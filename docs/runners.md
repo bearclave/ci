@@ -28,6 +28,7 @@ described in `bearclave/app-nas`:
 | `test` of `container-app.yml` (its gate on GitHub) - in a repository of `RUNNER_MACMINI`, every event but a pull request from a fork | Mac mini | lint, type check, tests and build write nothing |
 | `select`, `validate`, `plan-shard`, `plan`, `report` of `terragrunt.yml`; `drift` of `terragrunt-drift.yml`; `terraform` and `conventions` of `terraform-modules.yml`; `scan` of `security.yml` - in a repository of `RUNNER_MACMINI`, every event but a pull request from a fork | Mac mini | the long jobs: most of the minutes, of pull requests and of `main` alike |
 | `apply`, `destroy / approved`, `verify`, the gates, `release`, `pr / check`, `checks.yml`, `static-web-app.yml`, `container.yml` (but the NAS deploy), `promote.yml`, `destroy-review.yml`, the workflows of `ci` itself | GitHub | they write (an identity in an environment, a label, a tag, an issue), decide what may merge, build images with Docker, or run in a public repository |
+| the checks and tests of the own `ci.yml` of a `dev-app-*` repository - when it is in `RUNNER_MACMINI` | Mac mini | lint, type check and tests write nothing; its image job builds with Docker and stays on GitHub |
 | Everything of a repository outside `RUNNER_MACMINI` | GitHub | Tier-0, `iac-home`, the public repositories |
 
 ## How a job finds its runner
@@ -48,6 +49,10 @@ otherwise -> ubuntu-24.04
 the same list as the repositories of the runner group `macmini`, so a
 repository is never sent where no runner serves it. On the Mac mini a plan
 has at most two shares, one per runner.
+
+The one exception is a `dev-app-*` repository (an application before its
+first deployment): it calls no shared workflow, so its own `ci.yml` carries
+the same condition inline, on the jobs that write nothing.
 
 **A Terragrunt repository joins the list only when it is ready for arm64**:
 its `tool-versions.env` has every `NAME_SHA256_ARM64` and its lock files the
@@ -90,6 +95,14 @@ Never on the Mac mini: Tier-0 (`iac-identity`, `iac-conditional-access`),
 whose plan identity reads the whole directory, and `iac-home`, whose
 configuration reads the router's password. No public repository.
 
+**The code of a `dev-app-*` repository runs on the Mac mini and no review
+follows.** Code of a pull request runs there before its review too, but
+reaches `main` only with it; a `dev-app-*` repository is written straight to
+`main`. Its checks and tests, npm packages included, run in the container of
+one job, with no identity, no secret and no Docker socket, and reach only the
+internet. Code that escaped the container would be in the VM, with the reach
+of the table above; that is accepted too.
+
 ## The rules
 
 - **Two runner groups.** `nas`, visible to `iac-home`, `app-home` and
@@ -104,7 +117,11 @@ configuration reads the router's password. No public repository.
   configuration for its own group from the NAS over SSH, so it cannot
   register a runner in `nas`.
 - **One job per runner.** The NAS runs one (1 GB, `TG_PARALLELISM=2`), the
-  Mac mini two (2.5 GB each of its 6 GB VM, `TG_PARALLELISM=3`).
+  Mac mini two (2.5 GB each of its 6 GB VM, `TG_PARALLELISM=3`). The checks
+  and the tests of a `dev-app-*` repository run at once, each on a runner of
+  its own. The tests hold theirs for several minutes (178 s in a clean
+  container with 4 CPUs and 2.5 GB, 874 MiB at the peak); other jobs
+  meanwhile wait for the second one.
 
 ## What a job on a self-hosted runner has
 
